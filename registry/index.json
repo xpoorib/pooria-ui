@@ -1,0 +1,24 @@
+{
+  "registryVersion": 1,
+  "name": "pooria-ui",
+  "updated": "2026-12-23T06:58:48Z",
+  "packages": [
+    {
+      "name": "ui",
+      "description": "POORIA UI — the official native GUI framework for the POORIA language: widgets, layouts, themes, canvas, dialogs, RTL, reactive store.",
+      "keywords": [
+        "ui",
+        "gui",
+        "widgets",
+        "desktop",
+        "native",
+        "rtl",
+        "canvas"
+      ],
+      "latest": "0.1.0",
+      "versions": [
+        "0.1.0"
+      ]
+    }
+  ]
+}

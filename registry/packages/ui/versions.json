@@ -1,0 +1,14 @@
+{
+  "name": "ui",
+  "versions": [
+    {
+      "version": "0.1.0",
+      "sha256": "c3fb71a896a4d7c6bd8840e51bacd2e1617814791382ca8ae45b2587fb2df9b8",
+      "url": "https://github.com/xpoorib/pooria-ui/releases/download/ui-0.1.0/ui-0.1.0.ppkg",
+      "repository": "https://github.com/xpoorib/pooria-ui",
+      "pooria": ">=0.1.0",
+      "released": "2026-12-23T06:58:48Z",
+      "yanked": false
+    }
+  ]
+}
