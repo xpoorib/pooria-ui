@@ -1,0 +1,124 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "arena/**"]
+  pull_request:
+
+jobs:
+  linux:
+    name: Linux (build, test, demos, package E2E)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps/prefix
+          key: ${{ runner.os }}-pui-deps-${{ hashFiles('tools/deps.sh') }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: pip install cmake ninja meson
+
+      - name: Build toolchain (deps + patched runtime)
+        run: bash tools/build.sh
+
+      - name: Unit tests
+        run: SDL_VIDEODRIVER=dummy ./bin/por-pui test
+
+      - name: Demo smoke runs (headless)
+        run: |
+          for d in calculator gallery editor filemgr dashboard; do
+            echo "== $d =="
+            SDL_VIDEODRIVER=dummy POORIA_UI_SMOKE_FRAMES=8 \
+              ./bin/por-pui run "demos/$d.por"
+          done
+
+      - name: Validate registry documents
+        run: |
+          if [ -d registry ]; then
+            ./bin/por-pui validate registry/
+          fi
+
+      - name: Package + local-registry install E2E
+        run: |
+          bash tools/package.sh
+          ./bin/por-pui validate dist/*.ppkg
+          # install the freshly packed package from the committed registry
+          # tree (local path registries are first-class) and run an app.
+          # the committed artifact URL points at the GitHub Release, which
+          # may not exist yet on PRs — retarget it at the local .ppkg.
+          rm -rf /tmp/pkg-e2e && mkdir -p /tmp/pkg-e2e
+          cp -r registry /tmp/pkg-e2e/registry
+          PPkg="$(ls "$GITHUB_WORKSPACE"/dist/*.ppkg)"
+          python3 - "$PPkg" <<'PY'
+          import json, pathlib, sys
+          p = pathlib.Path("/tmp/pkg-e2e/registry/packages/ui/versions.json")
+          doc = json.loads(p.read_text())
+          for e in doc["versions"]:
+              e["url"] = "file://" + sys.argv[1]
+          p.write_text(json.dumps(doc, indent=2) + "\n")
+          PY
+          cd /tmp/pkg-e2e
+          "$GITHUB_WORKSPACE/bin/por-pui" init demo
+          cd demo
+          "$GITHUB_WORKSPACE/bin/por-pui" install ui \
+            --registry /tmp/pkg-e2e/registry
+          cat > app.por <<'EOF'
+          use ui.
+          let app be ui.app("e2e", 320, 200).
+          let b as Int be ui.view(app, {"kind": "label", "props": {"text": "ok"}}).
+          for i from 0 to 3 do
+            let evs as List[Any] be ui.pump(app).
+            ui.render(app).
+          end
+          ui.quit(app).
+          EOF
+          SDL_VIDEODRIVER=dummy "$GITHUB_WORKSPACE/bin/por-pui" run app.por
+
+  windows:
+    name: Windows (MSYS2, best effort)
+    runs-on: windows-latest
+    continue-on-error: true
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps/prefix
+          key: ${{ runner.os }}-pui-deps-${{ hashFiles('tools/deps.sh') }}
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            git make python
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-meson
+
+      - name: Build toolchain
+        run: |
+          set -o pipefail
+          bash tools/build.sh 2>&1 | tee build-out.log
+
+      - name: Unit tests
+        run: SDL_VIDEODRIVER=dummy ./bin/por-pui test
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo "::error::tools gcc=$(command -v gcc || echo MISSING) make=$(command -v make || echo MISSING) cc=$(command -v cc || echo MISSING) python3=$(command -v python3 || echo MISSING) meson=$(command -v meson || echo MISSING) cmake=$(command -v cmake || echo MISSING) ninja=$(command -v ninja || echo MISSING)"
+          if [ -f build-out.log ]; then
+            echo "::error::errors: $(grep -E 'error:|Error [0-9]|undefined reference|cannot find -l|fatal error' build-out.log | tail -n 25 | tr '\n' ' | ')"
+            echo "::error::build tail: $(tail -n 8 build-out.log | tr '\n' ' | ')"
+          fi

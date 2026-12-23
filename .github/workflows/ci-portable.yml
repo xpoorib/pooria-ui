@@ -1,0 +1,81 @@
+name: Portable CI (manual)
+
+# Windows/macOS toolchain runs on demand. Push CI (ci.yml) keeps Linux
+# as the required signal plus the best-effort Windows job; macOS runners
+# are exercised here when needed.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows (MSYS2)
+    runs-on: windows-latest
+    continue-on-error: true
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps/prefix
+          key: ${{ runner.os }}-pui-deps-${{ hashFiles('tools/deps.sh') }}
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            git make python
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-meson
+
+      - name: Build toolchain
+        run: |
+          set -o pipefail
+          bash tools/build.sh 2>&1 | tee build-out.log
+
+      - name: Unit tests
+        run: SDL_VIDEODRIVER=dummy ./bin/por-pui test
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo "::error::errors: $(grep -E 'error:|Error [0-9]|undefined reference|cannot find -l|fatal error' build-out.log 2>/dev/null | tail -n 25 | tr '\n' ' | ')"
+          echo "::error::build tail: $(tail -n 8 build-out.log 2>/dev/null | tr '\n' ' | ')"
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps/prefix
+          key: ${{ runner.os }}-pui-deps-${{ hashFiles('tools/deps.sh') }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: pip install cmake ninja meson
+
+      - name: Build toolchain
+        run: |
+          set -o pipefail
+          bash tools/build.sh 2>&1 | tee build-out.log
+
+      - name: Unit tests
+        run: SDL_VIDEODRIVER=dummy ./bin/por-pui test
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo "::error::build tail: $(tail -n 20 build-out.log 2>/dev/null | tr '\n' ' | ')"
