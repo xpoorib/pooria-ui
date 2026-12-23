@@ -41,9 +41,9 @@ Priority order: **Windows → Linux → macOS**.
 
 | Platform | Status |
 | --- | --- |
-| Linux | supported, CI-tested (static SDL2/FreeType/HarfBuzz/FriBidi build) |
-| Windows | targeted next (MSYS2/MinGW toolchain paths in `tools/deps.sh`) |
-| macOS | expected to work (POSIX paths), not CI-verified yet |
+| Linux | supported, CI-tested on every push (static SDL2/FreeType/HarfBuzz/FriBidi build) |
+| Windows | supported, CI-tested (MSYS2 UCRT64: build + test suite green) |
+| macOS | expected to work (POSIX paths); exercised via the manual "Portable CI" workflow |
 
 No system libraries are required: `tools/deps.sh` builds pinned static
 dependencies from source (SDL2, FreeType, HarfBuzz, FriBidi).
