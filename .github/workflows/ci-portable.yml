@@ -45,7 +45,8 @@ jobs:
       - name: Diagnostics on failure
         if: failure()
         run: |
-          echo "::error::build tail: $(tail -n 20 build-out.log 2>/dev/null | tr '\n' ' | ')"
+          echo "::error::errors: $(grep -E 'error:|Error [0-9]|undefined reference|cannot find -l|fatal error' build-out.log 2>/dev/null | tail -n 25 | tr '\n' ' | ')"
+          echo "::error::build tail: $(tail -n 8 build-out.log 2>/dev/null | tr '\n' ' | ')"
 
   macos:
     name: macOS
