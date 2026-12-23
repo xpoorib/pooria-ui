@@ -1,0 +1,12 @@
+.deps/
+bin/por-pui
+bin/por-pui.exe
+dist/
+.pooria/
+pooria.lock
+*.ppkg
+*.pbc
+__pycache__/
+.DS_Store
+.build/
+.deps-build.log
