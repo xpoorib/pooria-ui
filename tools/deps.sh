@@ -118,41 +118,43 @@ log "FreeType installed"
 # --------------------------------------------------------------- FriBidi -----
 fetch fribidi https://github.com/fribidi/fribidi.git "$FB_TAG"
 log "building FriBidi ($FB_TAG)"
+FB_LOG="$DEPS/meson-fb.log"
 meson setup "$DEPS/build-fb" "$SRC/fribidi" \
   --prefix="$PREFIX" --libdir=lib --buildtype=release \
-  --default-library=static -Ddocs=false -Dtests=false >/dev/null 2>&1 \
-  || meson setup --wipe "$DEPS/build-fb" "$SRC/fribidi" \
-  --prefix="$PREFIX" --libdir=lib --buildtype=release \
-  --default-library=static -Ddocs=false -Dtests=false >/dev/null
-meson compile -C "$DEPS/build-fb" >/dev/null
-meson install -C "$DEPS/build-fb" >/dev/null
+  --default-library=static -Ddocs=false -Dtests=false >"$FB_LOG" 2>&1 \
+  || { log "FriBidi: first meson setup failed, retrying --wipe";
+       meson setup --wipe "$DEPS/build-fb" "$SRC/fribidi" \
+       --prefix="$PREFIX" --libdir=lib --buildtype=release \
+       --default-library=static -Ddocs=false -Dtests=false >>"$FB_LOG" 2>&1; } \
+  || { cat "$FB_LOG" >&2; die "FriBidi meson setup failed"; }
+meson compile -C "$DEPS/build-fb" >>"$FB_LOG" 2>&1 \
+  || { cat "$FB_LOG" >&2; die "FriBidi build failed"; }
+meson install -C "$DEPS/build-fb" >>"$FB_LOG" 2>&1 \
+  || { cat "$FB_LOG" >&2; die "FriBidi install failed"; }
 log "FriBidi installed"
 
 # -------------------------------------------------------------- HarfBuzz -----
 fetch harfbuzz https://github.com/harfbuzz/harfbuzz.git "$HB_TAG"
 log "building HarfBuzz ($HB_TAG)"
-meson setup "$DEPS/build-hb" "$SRC/harfbuzz" \
-  --prefix="$PREFIX" --libdir=lib --buildtype=release \
-  --default-library=static \
-  -Dtests=disabled -Ddocs=disabled -Dintrospection=disabled \
-  -Dutilities=disabled -Dbenchmark=disabled \
-  -Dglib=disabled -Dgobject=disabled -Dcairo=disabled \
-  -Dfreetype=disabled -Dpng=disabled -Dzlib=disabled \
-  -Dicu=disabled -Dgraphite2=disabled \
-  -Draster=disabled -Dvector=disabled -Dgpu=disabled \
-  >/dev/null 2>&1 \
-  || meson setup --wipe "$DEPS/build-hb" "$SRC/harfbuzz" \
-  --prefix="$PREFIX" --libdir=lib --buildtype=release \
-  --default-library=static \
-  -Dtests=disabled -Ddocs=disabled -Dintrospection=disabled \
-  -Dutilities=disabled -Dbenchmark=disabled \
-  -Dglib=disabled -Dgobject=disabled -Dcairo=disabled \
-  -Dfreetype=disabled -Dpng=disabled -Dzlib=disabled \
-  -Dicu=disabled -Dgraphite2=disabled \
-  -Draster=disabled -Dvector=disabled -Dgpu=disabled \
-  >/dev/null
-meson compile -C "$DEPS/build-hb" >/dev/null
-meson install -C "$DEPS/build-hb" >/dev/null
+HB_LOG="$DEPS/meson-hb.log"
+HB_OPTS="--prefix=$PREFIX --libdir=lib --buildtype=release
+  --default-library=static
+  -Dtests=disabled -Ddocs=disabled -Dintrospection=disabled
+  -Dutilities=disabled -Dbenchmark=disabled
+  -Dglib=disabled -Dgobject=disabled -Dcairo=disabled
+  -Dfreetype=disabled -Dpng=disabled -Dzlib=disabled
+  -Dicu=disabled -Dgraphite2=disabled
+  -Draster=disabled -Dvector=disabled -Dgpu=disabled"
+# shellcheck disable=SC2086
+meson setup "$DEPS/build-hb" "$SRC/harfbuzz" $HB_OPTS >"$HB_LOG" 2>&1 \
+  || { log "HarfBuzz: first meson setup failed, retrying --wipe";
+       # shellcheck disable=SC2086
+       meson setup --wipe "$DEPS/build-hb" "$SRC/harfbuzz" $HB_OPTS >>"$HB_LOG" 2>&1; } \
+  || { cat "$HB_LOG" >&2; die "HarfBuzz meson setup failed"; }
+meson compile -C "$DEPS/build-hb" >>"$HB_LOG" 2>&1 \
+  || { cat "$HB_LOG" >&2; die "HarfBuzz build failed"; }
+meson install -C "$DEPS/build-hb" >>"$HB_LOG" 2>&1 \
+  || { cat "$HB_LOG" >&2; die "HarfBuzz install failed"; }
 log "HarfBuzz installed"
 
 # ---------------------------------------------------- platform link flags ---

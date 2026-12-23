@@ -100,10 +100,11 @@ jobs:
           msystem: UCRT64
           update: false
           install: >-
-            git make python cmake ninja meson
+            git make python
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-meson
 
       - name: Build toolchain
         run: |
