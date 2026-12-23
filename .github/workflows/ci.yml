@@ -119,5 +119,6 @@ jobs:
         run: |
           echo "::error::tools gcc=$(command -v gcc || echo MISSING) make=$(command -v make || echo MISSING) cc=$(command -v cc || echo MISSING) python3=$(command -v python3 || echo MISSING) meson=$(command -v meson || echo MISSING) cmake=$(command -v cmake || echo MISSING) ninja=$(command -v ninja || echo MISSING)"
           if [ -f build-out.log ]; then
-            echo "::error::build tail: $(tail -n 15 build-out.log | tr '\n' ' | ')"
+            echo "::error::errors: $(grep -E 'error:|Error [0-9]|undefined reference|cannot find -l|fatal error' build-out.log | tail -n 25 | tr '\n' ' | ')"
+            echo "::error::build tail: $(tail -n 8 build-out.log | tr '\n' ' | ')"
           fi
