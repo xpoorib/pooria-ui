@@ -16,6 +16,7 @@
 
 #ifdef _WIN32
 #define strtok_r strtok_s
+#include <windows.h>   /* FindFirstFileA, GetFileAttributesA, ... */
 #else
 #include <dirent.h>
 #include <sys/stat.h>
