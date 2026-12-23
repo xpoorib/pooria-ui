@@ -12,6 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/cache@v4
+        with:
+          path: .deps/prefix
+          key: ${{ runner.os }}-pui-deps-${{ hashFiles('tools/deps.sh') }}
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -85,6 +90,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/cache@v4
+        with:
+          path: .deps/prefix
+          key: ${{ runner.os }}-pui-deps-${{ hashFiles('tools/deps.sh') }}
+
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -101,12 +111,25 @@ jobs:
       - name: Unit tests
         run: SDL_VIDEODRIVER=dummy ./bin/por-pui test
 
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo "::error::tools=$(command -v gcc || echo gcc:MISSING) ($(command -v make || echo make:MISSING)) ($(command -v python3 || echo python3:MISSING)) ($(command -v meson || echo meson:MISSING)) ($(command -v cmake || echo cmake:MISSING)) ($(command -v ninja || echo ninja:MISSING))"
+          if [ -f .deps-build.log ]; then
+            echo "::error::deps log tail: $(tail -n 15 .deps-build.log | tr '\n' ' | ')"
+          fi
+
   macos:
     name: macOS (best effort)
     runs-on: macos-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: .deps/prefix
+          key: ${{ runner.os }}-pui-deps-${{ hashFiles('tools/deps.sh') }}
 
       - uses: actions/setup-python@v5
         with:
@@ -120,3 +143,8 @@ jobs:
 
       - name: Unit tests
         run: SDL_VIDEODRIVER=dummy ./bin/por-pui test
+
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          echo "::error::build failed on macOS (step tail)"
