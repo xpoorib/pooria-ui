@@ -1140,8 +1140,9 @@ static void handle_key(PuiApp *a, SDL_KeyboardEvent *ke, int down) {
     }
   }
 
-  /* 3. accelerators fire menu items anywhere */
-  if (down && !is_modifier && a->nopen == 0) {
+  /* 3. accelerators fire menu items anywhere except while a modal
+     dialog owns the interaction */
+  if (down && !is_modifier && a->nopen == 0 && a->modal == 0) {
     PuiWidget *bar = pui_menubar_find(a->root);
     if (bar) {
       PuiWidget *item = NULL;
