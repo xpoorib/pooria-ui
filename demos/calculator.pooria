@@ -1,6 +1,6 @@
-# demos/calculator.por — POORIA UI calculator demo.
+# demos/calculator.pooria — POORIA UI calculator demo.
 #
-# Run:  bin/por-pui run demos/calculator.por
+# Run:  bin/por-pui run demos/calculator.pooria
 # Shows: declarative view trees, closure event handlers, label state.
 
 use "../src/ui".

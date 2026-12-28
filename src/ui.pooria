@@ -1,4 +1,4 @@
-# src/ui.por — POORIA UI, the official GUI framework for POORIA.
+# src/ui.pooria — POORIA UI, the official GUI framework for POORIA.
 #
 # Layers:
 #   1. native declarations — resolved by the patched runtime (por-pui)

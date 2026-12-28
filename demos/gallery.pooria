@@ -1,6 +1,6 @@
-# demos/gallery.por — every POORIA UI widget in one window.
+# demos/gallery.pooria — every POORIA UI widget in one window.
 #
-# Run:  bin/por-pui run demos/gallery.por
+# Run:  bin/por-pui run demos/gallery.pooria
 # Env:  POORIA_UI_SHOT=path.png  → save a screenshot before the loop
 #       POORIA_UI_SMOKE_FRAMES=N → exit after N frames (CI)
 
@@ -134,11 +134,11 @@ let row4 as Int be ui.view(body, {"kind": "hbox", "props": {"gap": 10, "grow": 1
 let tree as Int be ui.view(row4, {"kind": "tree", "props": {
   "grow": 1, "items": [
     {"text": "src", "expanded": true, "children": [
-      {"text": "ui.por"},
-      {"text": "widgets", "children": [{"text": "button.por"}, {"text": "input.por"}]}
+      {"text": "ui.pooria"},
+      {"text": "widgets", "children": [{"text": "button.pooria"}, {"text": "input.pooria"}]}
     ]},
-    {"text": "tests", "children": [{"text": "ui_core_test.por"}]},
-    {"text": "دموها", "children": [{"text": "calculator.por"}, {"text": "gallery.por"}]}
+    {"text": "tests", "children": [{"text": "ui_core_test.pooria"}]},
+    {"text": "دموها", "children": [{"text": "calculator.pooria"}, {"text": "gallery.pooria"}]}
   ]
 }}).
 let cv as Int be ui.view(row4, {"kind": "canvas", "props": {"grow": 1, "width": 300.0, "height": 170.0}}).

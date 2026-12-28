@@ -1,4 +1,4 @@
-# demos/filemgr.por — a small file manager built on POORIA UI.
+# demos/filemgr.pooria — a small file manager built on POORIA UI.
 # Navigation, path bar, new folder, open-file info dialog, keyboard.
 
 use "../src/ui".

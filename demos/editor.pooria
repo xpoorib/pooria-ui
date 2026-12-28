@@ -1,4 +1,4 @@
-# demos/editor.por — a small text editor built on POORIA UI.
+# demos/editor.pooria — a small text editor built on POORIA UI.
 # Features: cursor movement, text editing, multi-line paste, open/save
 # dialogs, mouse caret placement, wheel scrolling, File menu + accelerators.
 

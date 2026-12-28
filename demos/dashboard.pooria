@@ -1,4 +1,4 @@
-# demos/dashboard.por — an analytics dashboard built on POORIA UI.
+# demos/dashboard.pooria — an analytics dashboard built on POORIA UI.
 # KPI cards bound to a reactive store, sortable table, tabs, animated
 # progress, theme toggle, menubar + status.
 

@@ -1,4 +1,4 @@
-# tests/ui_core_test.por — headless core coverage for POORIA UI.
+# tests/ui_core_test.pooria — headless core coverage for POORIA UI.
 # Runs with a real window on desktops and under SDL_VIDEODRIVER=dummy in CI.
 
 use "../src/ui".
