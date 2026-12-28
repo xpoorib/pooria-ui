@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "POORIA UI — the official native GUI framework for the POORIA language: widgets, layouts, themes, canvas, dialogs, RTL, reactive store.",
   "repository": "https://github.com/xpoorib/pooria-ui",
-  "main": "src/ui.por",
+  "main": "src/ui.pooria",
   "pooria": ">=0.1.0",
   "keywords": ["ui", "gui", "widgets", "desktop", "native", "rtl", "canvas"]
 }

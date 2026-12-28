@@ -4,7 +4,7 @@
 use ui.
 ```
 
-All functions live in the `ui` module (package main: `src/ui.por`).
+All functions live in the `ui` module (package main: `src/ui.pooria`).
 Handles (`app`, widget ids) are `Int`s. Unknown property names raise a
 `fault` (fail-loud), so only use keys from this document.
 

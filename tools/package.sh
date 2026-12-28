@@ -20,7 +20,7 @@ fi
 rm -rf "$STAGE"
 mkdir -p "$STAGE/src"
 cp "$ROOT/pooria.json" "$STAGE/"
-cp "$ROOT/src/ui.por" "$STAGE/src/"
+cp "$ROOT/src/ui.pooria" "$STAGE/src/"
 cp "$ROOT/README.md" "$STAGE/"
 if [[ -d "$ROOT/docs" ]]; then
   cp -r "$ROOT/docs" "$STAGE/docs"

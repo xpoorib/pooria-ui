@@ -35,7 +35,7 @@ jobs:
           for d in calculator gallery editor filemgr dashboard; do
             echo "== $d =="
             SDL_VIDEODRIVER=dummy POORIA_UI_SMOKE_FRAMES=8 \
-              ./bin/por-pui run "demos/$d.por"
+              ./bin/por-pui run "demos/$d.pooria"
           done
 
       - name: Validate registry documents
@@ -68,7 +68,7 @@ jobs:
           cd demo
           "$GITHUB_WORKSPACE/bin/por-pui" install ui \
             --registry /tmp/pkg-e2e/registry
-          cat > app.por <<'EOF'
+          cat > app.pooria <<'EOF'
           use ui.
           let app be ui.app("e2e", 320, 200).
           let b as Int be ui.view(app, {"kind": "label", "props": {"text": "ok"}}).
@@ -78,7 +78,7 @@ jobs:
           end
           ui.quit(app).
           EOF
-          SDL_VIDEODRIVER=dummy "$GITHUB_WORKSPACE/bin/por-pui" run app.por
+          SDL_VIDEODRIVER=dummy "$GITHUB_WORKSPACE/bin/por-pui" run app.pooria
 
   windows:
     name: Windows (MSYS2, best effort)

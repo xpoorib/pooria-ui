@@ -2,7 +2,7 @@
  *
  * The property system is the POORIA-facing surface behind ui_set/ui_get:
  * one string-keyed accessor per widget family keeps the native registry
- * small while staying typed on the POORIA side (src/ui.por validates
+ * small while staying typed on the POORIA side (src/ui.pooria validates
  * and documents each key).
  */
 #include "pui.h"

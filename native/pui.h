@@ -6,7 +6,7 @@
  * rasterization, HarfBuzz shaping and FriBidi bidi reordering. This
  * header is the contract between the pui_*.c translation units; the
  * POORIA-facing surface is the registry in pui_native.c plus the
- * wrapper module src/ui.por.
+ * wrapper module src/ui.pooria.
  *
  * HANDLES
  *   POORIA sees only Int handles: an app handle from ui_app() and

@@ -82,7 +82,7 @@ EXE=""
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) EXE=".exe" ;;
 esac
-TMP="$ROOT/bin/.por-pui.new.$$"
+TMP="$ROOT/bin/.pooria-pui.new.$$"
 cp "$SRC_BIN" "$TMP"
 chmod +x "$TMP"
 mv -f "$TMP" "$ROOT/bin/por-pui$EXE"

@@ -66,17 +66,17 @@ init / install / publish / …) plus every `ui_*` native.
 ## Run the demos
 
 ```sh
-./bin/por-pui run demos/calculator.por   # calculator
-./bin/por-pui run demos/gallery.por      # every widget, themes, RTL, canvas
-./bin/por-pui run demos/editor.por       # text editor (open/save, menus)
-./bin/por-pui run demos/filemgr.por      # file manager
-./bin/por-pui run demos/dashboard.por    # KPI store, sortable table, tabs
+./bin/por-pui run demos/calculator.pooria   # calculator
+./bin/por-pui run demos/gallery.pooria      # every widget, themes, RTL, canvas
+./bin/por-pui run demos/editor.pooria       # text editor (open/save, menus)
+./bin/por-pui run demos/filemgr.pooria      # file manager
+./bin/por-pui run demos/dashboard.pooria    # KPI store, sortable table, tabs
 ```
 
 Headless smoke (used by CI):
 
 ```sh
-SDL_VIDEODRIVER=dummy POORIA_UI_SMOKE_FRAMES=8 ./bin/por-pui run demos/gallery.por
+SDL_VIDEODRIVER=dummy POORIA_UI_SMOKE_FRAMES=8 ./bin/por-pui run demos/gallery.pooria
 ```
 
 ## Use it in your app
@@ -102,7 +102,7 @@ end).
 ui.run(app).
 ```
 
-Run it with the UI-enabled runtime (`bin/por-pui run app.por`, or `por`
+Run it with the UI-enabled runtime (`bin/por-pui run app.pooria`, or `por`
 once the native layer is merged upstream).
 
 ## Documentation
@@ -116,7 +116,7 @@ once the native layer is merged upstream).
 ## Tests & CI
 
 ```sh
-./bin/por-pui test          # POORIA test suite (tests/*_test.por)
+./bin/por-pui test          # POORIA test suite (tests/*_test.pooria)
 ```
 
 GitHub Actions runs on every push/PR (`.github/workflows/ci.yml`):
@@ -129,7 +129,7 @@ GitHub Actions runs on every push/PR (`.github/workflows/ci.yml`):
 
 ## Releasing
 
-1. Bump `version` in `pooria.json` (and `src/ui.por` docs if needed).
+1. Bump `version` in `pooria.json` (and `src/ui.pooria` docs if needed).
 2. Tag `ui-<version>` (e.g. `git tag ui-0.1.0 && git push --tags`).
 3. `.github/workflows/release.yml` builds, tests, runs
    `tools/package.sh` (`por publish` → deterministic `.ppkg` +
@@ -144,7 +144,7 @@ Manual path: `bash tools/package.sh` then follow
 ## Repository layout
 
 ```
-src/ui.por        public POORIA API layer (the package's main module)
+src/ui.pooria        public POORIA API layer (the package's main module)
 native/           C sources: widgets, layout, text/shaping, draw, app, dialogs
 tools/            deps.sh (pinned static deps), build.sh, package.sh, patch_language.py
 demos/            calculator · gallery · editor · filemgr · dashboard
@@ -159,7 +159,7 @@ registry/         package registry tree (index/packages/releases)
 The UI layer patches a pinned checkout of `pooria-language`
 (`tools/patch_language.py`): native calls resolve through
 `pui_native_find()` before the standard table, and `native/pui_*.c` are
-compiled into the runtime. The POORIA side (`src/ui.por`) wraps the
+compiled into the runtime. The POORIA side (`src/ui.pooria`) wraps the
 natives in an idiomatic API — `ui.view` trees, `ui.on` handlers,
 `ui.store`/`ui.bind` reactivity, `ui.run` event loop — so application
 code never touches the native boundary.

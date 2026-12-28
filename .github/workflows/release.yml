@@ -45,7 +45,7 @@ jobs:
         run: |
           for d in calculator gallery editor filemgr dashboard; do
             SDL_VIDEODRIVER=dummy POORIA_UI_SMOKE_FRAMES=8 \
-              ./bin/por-pui run "demos/$d.por"
+              ./bin/por-pui run "demos/$d.pooria"
           done
 
       - name: Pack (.ppkg + .sha256 + release.json)
