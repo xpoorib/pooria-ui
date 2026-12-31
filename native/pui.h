@@ -170,6 +170,7 @@ typedef struct {
   int npts;
   SDL_Texture *tex; /* IMAGE: lazily loaded, owned */
   int tw, th;
+  int load_failed;  /* IMAGE: decode attempted and failed; do not retry */
 } PuiCanvasOp;
 
 /* ---- kind-specific state ----------------------------------------------- */
@@ -303,6 +304,7 @@ struct PuiApp {
 enum { PUI_OBJ_NONE = 0, PUI_OBJ_APP, PUI_OBJ_WIDGET };
 
 void *pui_obj(int handle, int type);        /* validated lookup or NULL */
+int pui_handle_alive(int handle);           /* 1 if an app/widget handle is live */
 PuiApp *pui_app_of(int handle);
 PuiWidget *pui_widget_of(int handle);
 int pui_handle_of_app(PuiApp *a);
@@ -433,6 +435,7 @@ void pui_queue_anim_done(PuiApp *a, PuiAnim *an);
 /* Low-level pump used by the modal dialogs: processes OS events into
  * the C event queue (no POORIA conversion). */
 void pui_pump_events(PuiApp *a);
+void pui_inject_event(PuiApp *a, const SDL_Event *e); /* synthetic input (tests) */
 /* Detach and return the pending C event queue (caller frees). */
 PuiEv *pui_ev_take(PuiApp *a);
 

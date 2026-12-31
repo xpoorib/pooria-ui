@@ -455,7 +455,9 @@ static void activate_menuitem(PuiApp *a, PuiWidget *item) {
   PuiMenuSt *st = (PuiMenuSt *)item->st;
   if (st && st->sep) return;
   if (item->first_child) return; /* submenu: opens on hover, no event */
-  pui_ev_push(a, PUI_EV_MENU, item->id);
+  /* payload: `key` = accelerator text ("" when the item has none) */
+  PuiEv *e = ev_new(a, PUI_EV_MENU, item->id);
+  if (e) e->s1 = pui_strdup(item->placeholder ? item->placeholder : "");
   pui_menu_close_all(a);
 }
 
@@ -620,7 +622,8 @@ static void handle_press(PuiApp *a, int button) {
     }
     if (sem->hover_row >= 0) {
       select_row(a, sem, sem->hover_row);
-      if (is_dblclick(a, sem->id, x, y)) pui_ev_push_xy(a, PUI_EV_DBLCLICK, sem->id, 0, 0);
+      /* window coordinates, as documented for dblclick */
+      if (is_dblclick(a, sem->id, x, y)) pui_ev_push_xy(a, PUI_EV_DBLCLICK, sem->id, x, y);
     }
     return;
   }
@@ -953,7 +956,8 @@ static int composite_key(PuiApp *a, PuiWidget *w, const char *key, int mods,
     if (strcmp(key, "pageup") == 0) { select_row(a, w, cur - 8); return 1; }
     if (strcmp(key, "pagedown") == 0) { select_row(a, w, cur + 8); return 1; }
     if (strcmp(key, "enter") == 0 && cur >= 0) {
-      pui_ev_push_xy(a, PUI_EV_DBLCLICK, w->id, 0, 0);
+      /* keyboard activation has no pointer position: no x/y payload */
+      pui_ev_push(a, PUI_EV_DBLCLICK, w->id);
       return 1;
     }
     return 0;
@@ -1234,9 +1238,12 @@ static void pump_window_event(PuiApp *a, SDL_WindowEvent *we) {
   }
 }
 
-void pui_pump_events(PuiApp *a) {
-  SDL_Event e;
-  while (SDL_PollEvent(&e)) {
+/* One SDL event through the toolkit. Real events come from SDL_PollEvent;
+ * pui_inject_event() feeds synthetic ones through the same code path, so
+ * tests exercise hit-testing, press/release and key handling for real. */
+static void handle_sdl_event(PuiApp *a, const SDL_Event *ep) {
+  SDL_Event e = *ep;
+  {
     switch (e.type) {
       case SDL_QUIT:
         a->running = 0;
@@ -1335,6 +1342,15 @@ void pui_pump_events(PuiApp *a) {
       default: break;
     }
   }
+}
+
+void pui_inject_event(PuiApp *a, const SDL_Event *e) {
+  handle_sdl_event(a, e);
+}
+
+void pui_pump_events(PuiApp *a) {
+  SDL_Event e;
+  while (SDL_PollEvent(&e)) handle_sdl_event(a, &e);
 
   /* smoke-test countdown */
   if (a->smoke_left > 0) {
@@ -1383,6 +1399,9 @@ static Value ev_to_map(VM *vm, PuiEv *ev) {
     pui_mput_int(vm, m, "y", ev->y);
   }
   PuiWidget *w = pui_widget_of(ev->widget);
+  /* tree rows are identified by item id (documented as `id`); for other
+   * kinds the payload keeps the row/tab/menu index as `index` */
+  int is_tree = w && strcmp(w->kind, "tree") == 0;
   switch (ev->type) {
     case PUI_EV_RESIZE:
       pui_mput_int(vm, m, "width", ev->i1);
@@ -1398,10 +1417,11 @@ static Value ev_to_map(VM *vm, PuiEv *ev) {
       pui_mput_bool(vm, m, "checked", ev->i1);
       break;
     case PUI_EV_SELECT:
-      pui_mput_int(vm, m, "index", ev->i1);
+      if (is_tree) pui_mput_int(vm, m, "id", ev->i1);
+      else pui_mput_int(vm, m, "index", ev->i1);
       break;
     case PUI_EV_EXPAND:
-      pui_mput_int(vm, m, "index", ev->i1);
+      pui_mput_int(vm, m, "id", ev->i1);
       pui_mput_bool(vm, m, "expanded", ev->i2);
       break;
     case PUI_EV_SORT:
@@ -1414,6 +1434,10 @@ static Value ev_to_map(VM *vm, PuiEv *ev) {
       break;
     case PUI_EV_TEXT:
       pui_mput_str(vm, m, "text", str_val(vm, ev->s1));
+      break;
+    case PUI_EV_MENU:
+      pui_mput_str(vm, m, "key", str_val(vm, ev->s1));
+      if (w && w->text) pui_mput_str(vm, m, "title", str_val(vm, w->text));
       break;
     case PUI_EV_WHEEL:
       pui_mput_int(vm, m, "dx", ev->i1);
