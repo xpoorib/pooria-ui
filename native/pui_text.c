@@ -213,13 +213,19 @@ void pui_text_init(PuiApp *a) {
 int pui_text_ready(PuiApp *a) { return a->nfonts > 0; }
 
 void pui_text_free(PuiApp *a) {
+  /* the caches are created lazily: teardown after a failed start-up (no
+   * text was ever drawn) must not touch them */
   shape_cache_clear(a);
-  free(((PuiShapeCache *)a->shape_cache)->tab);
-  free(a->shape_cache);
-  a->shape_cache = NULL;
-  free(((PuiGlyphCache *)a->glyph_cache)->tab);
-  free(a->glyph_cache);
-  a->glyph_cache = NULL;
+  if (a->shape_cache) {
+    free(((PuiShapeCache *)a->shape_cache)->tab);
+    free(a->shape_cache);
+    a->shape_cache = NULL;
+  }
+  if (a->glyph_cache) {
+    free(((PuiGlyphCache *)a->glyph_cache)->tab);
+    free(a->glyph_cache);
+    a->glyph_cache = NULL;
+  }
   for (int i = 0; i < a->npages; i++)
     if (a->pages[i].tex) SDL_DestroyTexture(a->pages[i].tex);
   a->npages = 0;

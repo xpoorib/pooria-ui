@@ -20,9 +20,12 @@ API.
   grow/shrink, padding/gap, align/justify, absolute positioning, min/max
   constraints; two-pass measure/arrange engine.
 - **Events + reactive state** — typed event maps (`click`, `input`,
-  `change`, `select`, `key`, `menu`, `sort`, `wheel`, …), a `Store` with
-  subscriptions and `ui.bind(widget, store, key, prop)` two-way-ish
-  binding.
+  `change`, `select`, `key`, `menu`, `sort`, `wheel`, …) with bubbling
+  `listen` handlers and `stop`; a `Store` with subscriptions, one-way
+  `bind` and two-way `two_way` bindings.
+- **Components** — `mount`/`unmount` scopes own their widgets, handlers
+  and store subscriptions, so a component cleans up after itself. Reusable
+  controls such as `scope_labeled_input` are built on top.
 - **Themes** — light/dark built in, per-widget color overrides,
   `app.theme` switch at runtime.
 - **Canvas drawing** — rects, lines, circles, polylines, text, images,
@@ -105,10 +108,26 @@ ui.run(app).
 Run it with the UI-enabled runtime (`bin/por-pui run app.pooria`, or `por`
 once the native layer is merged upstream).
 
+## Limitations
+
+Known gaps, with more detail in [docs/api.md §16](docs/api.md#16-limitations--incomplete-features):
+
+- No platform accessibility bridge yet. `ui.access_tree` is an export for
+  tests, not something screen readers can see.
+- `ui.quit` stops the loop, but a window cannot be destroyed while the
+  process runs. Its resources are released at process exit.
+- Handler errors propagate out of `ui.run`, and the store has no per-key
+  subscriptions.
+- macOS is expected to work but is only exercised by the manual Portable
+  CI workflow.
+
 ## Documentation
 
 - **[docs/api.md](docs/api.md)** — full API reference: functions,
-  widget kinds, properties, events, store, canvas ops, dialogs.
+  widget kinds, properties, events, store, components, canvas ops,
+  dialogs, and limitations.
+- **[examples/](examples/)** — runnable component-layer example
+  (`bin/por-pui run examples/components.pooria`).
 - [POORIA language spec](https://github.com/xpoorib/pooria-language/blob/main/docs/language-spec.md)
 - [Package format](https://github.com/xpoorib/pooria-language/blob/main/docs/package-format.md) ·
   [Registry](https://github.com/xpoorib/pooria-language/blob/main/docs/registry.md)

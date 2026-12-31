@@ -13,32 +13,86 @@
 #include <string.h>
 
 /* ================= object table ================= */
+/* Handles are monotonic (never reused), so a stale handle can never alias
+ * a newer object. They are stored in an open-addressing hash table whose
+ * entries are reclaimed on release: memory follows the number of LIVE
+ * objects, not the number of widgets ever created (a long-running app
+ * that rebuilds its lists would otherwise grow the table forever). */
 
 typedef struct {
-  int type; /* PUI_OBJ_* */
+  int handle;   /* 0 = never used, -1 = tombstone */
+  int type;     /* PUI_OBJ_* */
   void *ptr;
 } PuiObjSlot;
 
 static PuiObjSlot *g_objs = NULL;
-static int g_nobj = 0, g_capobj = 0;
+static int g_objcap = 0;   /* slots, power of two */
+static int g_objlive = 0;  /* live entries */
+static int g_objused = 0;  /* live + tombstones */
+static int g_next_handle = 1;
+
+static uint32_t obj_hash(int h) {
+  uint32_t x = (uint32_t)h;
+  x ^= x >> 16; x *= 0x7feb352dU;
+  x ^= x >> 15; x *= 0x846ca68bU;
+  x ^= x >> 16;
+  return x;
+}
+
+static int obj_rehash(int newcap) {
+  PuiObjSlot *old = g_objs;
+  int oldcap = g_objcap;
+  PuiObjSlot *n = (PuiObjSlot *)calloc((size_t)newcap, sizeof(PuiObjSlot));
+  if (!n) return 0;
+  g_objs = n;
+  g_objcap = newcap;
+  g_objused = g_objlive;
+  for (int i = 0; i < oldcap; i++) {
+    if (old[i].handle <= 0) continue;
+    uint32_t j = obj_hash(old[i].handle) & (uint32_t)(newcap - 1);
+    while (g_objs[j].handle != 0) j = (j + 1) & (uint32_t)(newcap - 1);
+    g_objs[j] = old[i];
+  }
+  free(old);
+  return 1;
+}
 
 int pui_register_obj(int type, void *ptr) {
-  if (g_nobj == g_capobj) {
-    int cap = g_capobj ? g_capobj * 2 : 64;
-    g_objs = (PuiObjSlot *)realloc(g_objs, (size_t)cap * sizeof(PuiObjSlot));
-    if (!g_objs) return 0;
-    g_capobj = cap;
+  /* keep (live + tombstones) under 70% of capacity */
+  if (g_objcap == 0 || (g_objused + 1) * 10 >= g_objcap * 7) {
+    int want = g_objlive * 2 + 64;
+    int cap = 64;
+    while (cap < want) cap <<= 1;
+    if (!obj_rehash(cap)) return 0;
   }
-  g_objs[g_nobj].type = type;
-  g_objs[g_nobj].ptr = ptr;
-  g_nobj++;
-  return g_nobj; /* 1-based handle */
+  int h = g_next_handle++;
+  uint32_t j = obj_hash(h) & (uint32_t)(g_objcap - 1);
+  while (g_objs[j].handle > 0) j = (j + 1) & (uint32_t)(g_objcap - 1);
+  if (g_objs[j].handle == 0) g_objused++;
+  g_objs[j].handle = h;
+  g_objs[j].type = type;
+  g_objs[j].ptr = ptr;
+  g_objlive++;
+  return h;
+}
+
+static PuiObjSlot *obj_find(int handle) {
+  if (handle <= 0 || g_objcap == 0) return NULL;
+  uint32_t mask = (uint32_t)(g_objcap - 1);
+  uint32_t j = obj_hash(handle) & mask;
+  for (int probes = 0; probes < g_objcap; probes++) {
+    PuiObjSlot *s = &g_objs[j];
+    if (s->handle == 0) return NULL;
+    if (s->handle == handle) return s;
+    j = (j + 1) & mask;
+  }
+  return NULL;
 }
 
 void *pui_obj(int handle, int type) {
-  if (handle < 1 || handle > g_nobj) return NULL;
-  if (g_objs[handle - 1].type != type) return NULL;
-  return g_objs[handle - 1].ptr;
+  PuiObjSlot *s = obj_find(handle);
+  if (!s || s->type != type) return NULL;
+  return s->ptr;
 }
 
 PuiApp *pui_app_of(int handle) { return (PuiApp *)pui_obj(handle, PUI_OBJ_APP); }
@@ -46,13 +100,27 @@ PuiWidget *pui_widget_of(int handle) {
   return (PuiWidget *)pui_obj(handle, PUI_OBJ_WIDGET);
 }
 
+/* 1 when the handle names a live app or widget. */
+int pui_handle_alive(int handle) {
+  PuiObjSlot *s = obj_find(handle);
+  return s && s->type != PUI_OBJ_NONE;
+}
+
 int pui_handle_of_app(PuiApp *a) { return a ? a->id : 0; }
 int pui_handle_of_widget(PuiWidget *w) { return w ? w->id : 0; }
 
 void pui_release_handle(int handle) {
-  if (handle >= 1 && handle <= g_nobj) {
-    g_objs[handle - 1].type = PUI_OBJ_NONE;
-    g_objs[handle - 1].ptr = NULL;
+  PuiObjSlot *s = obj_find(handle);
+  if (!s) return;
+  /* tombstone: keeps probe chains intact until the next rehash */
+  s->handle = -1;
+  s->type = PUI_OBJ_NONE;
+  s->ptr = NULL;
+  g_objlive--;
+  if (g_objcap > 64 && g_objlive * 8 < g_objcap) {
+    int cap = 64;
+    while (cap < g_objlive * 4) cap <<= 1;
+    obj_rehash(cap);
   }
 }
 
@@ -613,6 +681,129 @@ static Value n_ui_access_tree(VM *vm, Value *args, int argc) {
   return val_obj((Obj *)out);
 }
 
+static Value n_ui_alive(VM *vm, Value *args, int argc) {
+  int64_t h = pui_arg_int(vm, args, argc, 0, "ui_alive");
+  if (vm->has_error) return val_nil();
+  return val_bool(pui_handle_alive((int)h));
+}
+
+/* Parent widget id, 0 for the root (or an app handle). Used by the POORIA
+ * layer to walk ancestors for event propagation. */
+static Value n_ui_parent(VM *vm, Value *args, int argc) {
+  int64_t h = pui_arg_int(vm, args, argc, 0, "ui_parent");
+  if (vm->has_error) return val_nil();
+  PuiWidget *w = pui_widget_of((int)h);
+  if (!w) { vm_raise_msg(vm, "fault", "ui_parent: not a widget handle"); return val_nil(); }
+  return val_int(w->parent ? w->parent->id : 0);
+}
+
+/* ---- synthetic input -------------------------------------------------
+ * Feeds events through the same SDL event path as real input (see
+ * pui_inject_event), so hit-testing, focus, press/release and accelerators
+ * behave exactly as they do for a user. Coordinates are logical points. */
+
+static PuiApp *inject_app(VM *vm, Value *args, int argc, const char *fn) {
+  int64_t h = pui_arg_int(vm, args, argc, 0, fn);
+  if (vm->has_error) return NULL;
+  PuiApp *a = pui_app_of((int)h);
+  if (!a) vm_raise_msg(vm, "fault", "%s: not an app handle", fn);
+  return a;
+}
+
+static Value n_ui_move(VM *vm, Value *args, int argc) {
+  PuiApp *a = inject_app(vm, args, argc, "ui_move");
+  if (!a) return val_nil();
+  int64_t x = pui_arg_int(vm, args, argc, 1, "ui_move");
+  int64_t y = pui_arg_int(vm, args, argc, 2, "ui_move");
+  if (vm->has_error) return val_nil();
+  SDL_Event e;
+  memset(&e, 0, sizeof e);
+  e.type = SDL_MOUSEMOTION;
+  e.motion.x = (int)x;
+  e.motion.y = (int)y;
+  pui_inject_event(a, &e);
+  return val_nil();
+}
+
+/* press + release at (x, y); button 1 left, 2 middle, 3 right */
+static Value n_ui_click(VM *vm, Value *args, int argc) {
+  PuiApp *a = inject_app(vm, args, argc, "ui_click");
+  if (!a) return val_nil();
+  int64_t x = pui_arg_int(vm, args, argc, 1, "ui_click");
+  int64_t y = pui_arg_int(vm, args, argc, 2, "ui_click");
+  int64_t b = argc > 3 ? pui_arg_int(vm, args, argc, 3, "ui_click") : 1;
+  if (vm->has_error) return val_nil();
+  if (b < 1 || b > 3) {
+    vm_raise_msg(vm, "fault", "ui_click: button must be 1, 2 or 3");
+    return val_nil();
+  }
+  SDL_Event e;
+  memset(&e, 0, sizeof e);
+  e.type = SDL_MOUSEMOTION;
+  e.motion.x = (int)x;
+  e.motion.y = (int)y;
+  pui_inject_event(a, &e);
+  memset(&e, 0, sizeof e);
+  e.type = SDL_MOUSEBUTTONDOWN;
+  e.button.button = (Uint8)b;
+  e.button.clicks = 1;
+  e.button.x = (int)x;
+  e.button.y = (int)y;
+  pui_inject_event(a, &e);
+  e.type = SDL_MOUSEBUTTONUP;
+  pui_inject_event(a, &e);
+  return val_nil();
+}
+
+/* key press + release. name is an SDL key name ("Tab", "Return", "A", …);
+ * mods is a bitmask: 1 Shift, 2 Ctrl, 4 Alt, 8 Meta. */
+static Value n_ui_key(VM *vm, Value *args, int argc) {
+  PuiApp *a = inject_app(vm, args, argc, "ui_key");
+  if (!a) return val_nil();
+  const char *name = pui_arg_text(vm, args, argc, 1, "ui_key");
+  int64_t mods = argc > 2 ? pui_arg_int(vm, args, argc, 2, "ui_key") : 0;
+  if (vm->has_error) return val_nil();
+  SDL_Keycode code = SDL_GetKeyFromName(name);
+  if (code == SDLK_UNKNOWN) {
+    vm_raise_msg(vm, "fault", "ui_key: unknown key name '%s'", name);
+    return val_nil();
+  }
+  Uint16 km = 0;
+  if (mods & 1) km |= KMOD_SHIFT;
+  if (mods & 2) km |= KMOD_CTRL;
+  if (mods & 4) km |= KMOD_ALT;
+  if (mods & 8) km |= KMOD_GUI;
+  SDL_Event e;
+  memset(&e, 0, sizeof e);
+  e.type = SDL_KEYDOWN;
+  e.key.keysym.sym = code;
+  e.key.keysym.mod = km;
+  e.key.state = SDL_PRESSED;
+  pui_inject_event(a, &e);
+  e.type = SDL_KEYUP;
+  e.key.state = SDL_RELEASED;
+  pui_inject_event(a, &e);
+  return val_nil();
+}
+
+/* text input (what the IME/keyboard would commit), up to SDL's 31 bytes */
+static Value n_ui_text(VM *vm, Value *args, int argc) {
+  PuiApp *a = inject_app(vm, args, argc, "ui_text");
+  if (!a) return val_nil();
+  const char *text = pui_arg_text(vm, args, argc, 1, "ui_text");
+  if (vm->has_error) return val_nil();
+  if (strlen(text) >= sizeof(((SDL_TextInputEvent *)0)->text)) {
+    vm_raise_msg(vm, "fault", "ui_text: text longer than one input event");
+    return val_nil();
+  }
+  SDL_Event e;
+  memset(&e, 0, sizeof e);
+  e.type = SDL_TEXTINPUT;
+  strcpy(e.text.text, text);
+  pui_inject_event(a, &e);
+  return val_nil();
+}
+
 /* ---- registry ---- */
 
 static const NativeEntry PUI_TABLE[] = {
@@ -640,6 +831,12 @@ static const NativeEntry PUI_TABLE[] = {
   {"ui_canvas", n_ui_canvas, 2},
   {"ui_screenshot", n_ui_screenshot, 2},
   {"ui_access_tree", n_ui_access_tree, 1},
+  {"ui_alive", n_ui_alive, 1},
+  {"ui_parent", n_ui_parent, 1},
+  {"ui_move", n_ui_move, 3},
+  {"ui_click", n_ui_click, 4},
+  {"ui_key", n_ui_key, 3},
+  {"ui_text", n_ui_text, 2},
   {NULL, NULL, 0}
 };
 

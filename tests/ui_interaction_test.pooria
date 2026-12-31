@@ -1,0 +1,284 @@
+# tests/ui_interaction_test.pooria — real interaction, layout and rendering.
+#
+# Input goes through the toolkit's own SDL event path (ui.simulate_*), so
+# hit-testing, focus traversal, press/release semantics, text editing and
+# accelerators are exercised exactly as for a user. Layout is checked on
+# the arranged geometry after ui.render. Headless under SDL_VIDEODRIVER=dummy.
+
+use "../src/ui".
+use Conversion.
+use Collections.
+use Math.
+use Files.
+
+let app be ui.app("UI interaction test", 480, 420).
+let top be ui.root(app).
+
+# Pump queued events through the dispatcher until the queue is empty.
+function drain() as Void
+  for e in ui.pump(app) do
+    ui.dispatch(e).
+  end
+end
+
+# Centre of a widget, in window points (valid after ui.render).
+function cx(w as Int) as Int
+  return Math.floor(Conversion.expect_num(ui.get_prop(w, "x")) + Conversion.expect_num(ui.get_prop(w, "width")) / 2.0).
+end
+
+function cy(w as Int) as Int
+  return Math.floor(Conversion.expect_num(ui.get_prop(w, "y")) + Conversion.expect_num(ui.get_prop(w, "height")) / 2.0).
+end
+
+function click(w as Int) as Void
+  ui.render(app).
+  ui.simulate_click(app, cx(w), cy(w), 1).
+  drain().
+end
+
+# ---- layout ---------------------------------------------------------------
+let stack as Int be ui.view(top, {"kind": "vbox", "props": {"gap": 20.0, "padding": 0.0}, "children": [
+  {"kind": "label", "props": {"text": "first"}},
+  {"kind": "label", "props": {"text": "second"}}
+]}).
+ui.render(app).
+let l1 as Int be ui.find(app, "label", "first").
+let l2 as Int be ui.find(app, "label", "second").
+let gap_seen as Num be Conversion.expect_num(ui.get_prop(l2, "y")) -
+  (Conversion.expect_num(ui.get_prop(l1, "y")) + Conversion.expect_num(ui.get_prop(l1, "height"))).
+assert(gap_seen > 19.5 and gap_seen < 20.5, "vbox places children with the requested gap").
+
+ui.set_prop(l1, "visible", false).
+ui.render(app).
+assert(Conversion.expect_num(ui.get_prop(l2, "y")) < 20.0, "hidden children take no space").
+assert(ui.find(app, "label", "first") == 0, "hidden widgets leave the accessibility tree").
+ui.set_prop(l1, "visible", true).
+ui.remove(stack).
+
+# grow shares the space left after content widths; spacers have no content
+# width of their own, so a 1:3 split comes out exact
+let split as Int be ui.view(top, {"kind": "hbox", "props": {"gap": 0.0, "padding": 0.0, "height": 40.0}}).
+let sp_a as Int be ui.view(split, {"kind": "spacer", "props": {"grow": 1}}).
+let sp_b as Int be ui.view(split, {"kind": "spacer", "props": {"grow": 3}}).
+ui.render(app).
+let wa as Num be Conversion.expect_num(ui.get_prop(sp_a, "width")).
+let wb as Num be Conversion.expect_num(ui.get_prop(sp_b, "width")).
+assert(wa > 1.0 and Math.abs(wb - 3.0 * wa) < 0.5, "grow weights split free space 1:3").
+ui.remove(split).
+
+# the window size is part of layout: resizing reflows content
+let fill as Int be ui.view(top, {"kind": "hbox", "props": {"height": 30.0}, "children": [
+  {"kind": "label", "props": {"text": "fill", "grow": 1}}
+]}).
+ui.render(app).
+let before_w as Num be Conversion.expect_num(ui.get_prop(fill, "width")).
+ui.set_prop(app, "width", 300).
+ui.render(app).
+let after_w as Num be Conversion.expect_num(ui.get_prop(fill, "width")).
+assert(after_w < before_w - 100.0, "shrinking the window reflows children").
+ui.set_prop(app, "width", 480).
+ui.remove(fill).
+
+# ---- pointer: buttons, focus, click semantics -----------------------------
+let clicks be 0.
+let press as Int be ui.view(top, {"kind": "button", "props": {"text": "Press me"}}).
+ui.on(press, "click", function(ev as Map[Any, Any]) as Void
+  set clicks to clicks + 1.
+end).
+click(press).
+assert(clicks == 1, "a real click fires click").
+assert(ui.focused(app) == press, "clicking a button focuses it").
+
+# a press that is released elsewhere is not a click
+ui.render(app).
+ui.simulate_move(app, cx(press), cy(press)).
+ui.render(app).
+ui.simulate_move(app, 470, 410).
+drain().
+assert(clicks == 1, "pointer moves alone do not click").
+
+# ---- keyboard focus traversal -------------------------------------------
+let field_a as Int be ui.view(top, {"kind": "input", "props": {"placeholder": "first field"}}).
+let field_b as Int be ui.view(top, {"kind": "input", "props": {"placeholder": "second field"}}).
+ui.render(app).
+ui.focus(field_a).
+ui.simulate_key(app, "Tab", 0).
+drain().
+assert(ui.focused(app) == field_b, "Tab moves focus to the next focusable widget").
+ui.simulate_key(app, "Tab", 1).
+drain().
+assert(ui.focused(app) == field_a, "Shift+Tab moves focus back").
+
+# ---- text editing ---------------------------------------------------------
+let typed_events be 0.
+ui.on(field_a, "input", function(ev as Map[Any, Any]) as Void
+  set typed_events to typed_events + 1.
+end).
+click(field_a).
+ui.simulate_text(app, "hello").
+drain().
+assert(Conversion.expect_text(ui.get_prop(field_a, "text")) == "hello", "typed text lands in the focused input").
+assert(typed_events == 1, "a committed text chunk emits one input event").
+ui.simulate_key(app, "Backspace", 0).
+drain().
+assert(Conversion.expect_text(ui.get_prop(field_a, "text")) == "hell", "Backspace deletes before the caret").
+assert(typed_events == 2, "editing keys emit input events too").
+
+# ---- checkbox and slider -------------------------------------------------
+let checks be 0.
+let box as Int be ui.view(top, {"kind": "checkbox", "props": {"text": "agree"}}).
+ui.on(box, "toggle", function(ev as Map[Any, Any]) as Void
+  if Conversion.expect_bool(ev["checked"]) then
+    set checks to checks + 1.
+  end
+end).
+click(box).
+assert(Conversion.expect_bool(ui.get_prop(box, "checked")) == true, "click checks the checkbox").
+assert(checks == 1, "toggle event reports the new state").
+
+let slider as Int be ui.view(top, {"kind": "slider", "props": {"min": 0.0, "max": 100.0, "value": 0.0, "width": 200.0}}).
+let slid be 0.0.
+ui.on(slider, "input", function(ev as Map[Any, Any]) as Void
+  set slid to Conversion.expect_num(ev["value"]).
+end).
+ui.render(app).
+ui.simulate_click(app, Math.floor(Conversion.expect_num(ui.get_prop(slider, "x")) + 50.0), cy(slider), 1).
+drain().
+assert(slid > 20.0 and slid < 30.0, "clicking a slider at 25% sets about 25").
+
+# ---- lists, trees, tables: keyboard selection and double-click --------------
+let names as Int be ui.view(top, {"kind": "list", "props": {"items": ["alpha", "beta", "gamma"]}}).
+let picked be -1.
+ui.on(names, "select", function(ev as Map[Any, Any]) as Void
+  set picked to Conversion.expect_int(ev["index"]).
+end).
+ui.focus(names).
+ui.simulate_key(app, "Down", 0).
+drain().
+ui.simulate_key(app, "Down", 0).
+drain().
+assert(picked == 1, "Down moves the list selection and reports the index").
+
+let tree as Int be ui.view(top, {"kind": "tree", "props": {"items": [
+  {"text": "root", "expanded": true, "children": [{"text": "leaf"}]}
+]}}).
+let tree_payload as Map[Any, Any] be {}.
+ui.on(tree, "select", function(ev as Map[Any, Any]) as Void
+  set tree_payload to ev.
+end).
+ui.focus(tree).
+ui.simulate_key(app, "Down", 0).
+drain().
+assert(Collections.has(tree_payload, "id"), "tree select reports the item id as 'id'").
+assert(Collections.has(tree_payload, "index") == false, "tree select does not report an index").
+
+let dbl_x be -1.
+let dbl_y be -1.
+ui.on(names, "dblclick", function(ev as Map[Any, Any]) as Void
+  set dbl_x to Conversion.expect_int(ev["x"]).
+  set dbl_y to Conversion.expect_int(ev["y"]).
+end).
+ui.render(app).
+let row_x as Int be cx(names).
+let row_y as Int be Math.floor(Conversion.expect_num(ui.get_prop(names, "y")) + 14.0).
+ui.simulate_click(app, row_x, row_y, 1).
+ui.simulate_click(app, row_x, row_y, 1).
+drain().
+assert(dbl_x == row_x and dbl_y == row_y, "double-click reports the pointer position").
+
+# ---- menus and accelerators --------------------------------------------------
+let menu_keys as List[Any] be [].
+let mb as Int be ui.view(top, {"kind": "menubar", "children": [
+  {"kind": "menu", "props": {"text": "File"}, "children": [
+    {"kind": "menuitem", "props": {"title": "Save", "accel": "Ctrl+S"}}
+  ]}
+]}).
+ui.listen(app, "menu", function(ev as Map[Any, Any]) as Void
+  Collections.push(menu_keys, ev["key"]).
+end).
+ui.simulate_key(app, "S", 2).
+drain().
+assert(len(menu_keys) == 1, "accelerator fires once").
+assert(Conversion.expect_text(menu_keys[0]) == "Ctrl+S", "menu event carries the accelerator text").
+
+# ---- canvas: rebuilding ops is cheap and images are reused ----------------
+let pad as Int be ui.view(top, {"kind": "canvas", "props": {"focusable": true}}).
+ui.set_prop(pad, "height", 40.0).
+let shot be "ui_interaction_shot.png".
+ui.screenshot(app, shot).
+for i from 0 to 40 do
+  ui.canvas(pad, [
+    {"op": "rect", "x": 0.0, "y": 0.0, "w": 10.0, "h": 10.0, "fill": "#336699"},
+    {"op": "image", "x": 0.0, "y": 0.0, "w": 16.0, "h": 16.0, "path": shot},
+    {"op": "text", "x": 20.0, "y": 4.0, "text": "frame", "size": 12.0}
+  ]).
+  ui.render(app).
+end
+ui.canvas(pad, [{"op": "image", "x": 0.0, "y": 0.0, "path": "/nonexistent/missing.png"}]).
+ui.render(app).
+ui.render(app).
+assert(ui.alive(pad), "canvas survives repeated rebuilds and a missing image").
+Files.remove(shot).
+
+# ---- accessibility ----------------------------------------------------------------
+# find(role, name) returns the node id; the node's states mirror live state
+function node_states(nodes as List[Any], id as Int) as List[Any]
+  for n in nodes do
+    let m as Map[Any, Any] be Conversion.expect_map(n).
+    if Conversion.expect_int(m["id"]) == id then
+      return Conversion.expect_list(m["states"]).
+    end
+    if Collections.has(m, "children") then
+      let found as List[Any] be node_states(Conversion.expect_list(m["children"]), id).
+      if len(found) > 0 then
+        return found.
+      end
+    end
+  end
+  return [].
+end
+
+function has_state(states as List[Any], want as Text) as Bool
+  for s in states do
+    if Conversion.expect_text(s) == want then
+      return true.
+    end
+  end
+  return false.
+end
+
+assert(ui.find(app, "button", "Press me") == press, "find returns the widget id by role and name").
+ui.focus(press).
+assert(has_state(node_states(ui.access_tree(app), press), "focused"), "focused widget reports the focused state").
+ui.focus(field_a).
+assert(has_state(node_states(ui.access_tree(app), press), "focused") == false, "focus state moves with focus").
+ui.set_prop(press, "enabled", false).
+assert(has_state(node_states(ui.access_tree(app), press), "disabled"), "disabled widgets report the disabled state").
+ui.set_prop(press, "enabled", true).
+
+# ---- theming ---------------------------------------------------------------------
+ui.set_prop(app, "theme", "light").
+assert(Conversion.expect_text(ui.get_prop(app, "theme")) == "light", "theme switches to light").
+ui.set_prop(app, "theme", "dark").
+assert(Conversion.expect_text(ui.get_prop(app, "theme")) == "dark", "theme switches to dark").
+for i from 0 to 50 do
+  ui.set_prop(app, "theme_colors", {"accent": "#ff8800", "text": "#eeeeee"}).
+end
+ui.render(app).
+assert(Conversion.expect_text(ui.get_prop(app, "theme")) == "dark", "repeated theme overrides keep the theme").
+ui.set_prop(app, "theme_colors", {}).
+
+# ---- run loop: events queued before run() are delivered and quit ends it ----
+let ran be false.
+let quit_btn as Int be ui.view(top, {"kind": "button", "props": {"text": "Quit now"}}).
+ui.on(quit_btn, "click", function(ev as Map[Any, Any]) as Void
+  set ran to true.
+  ui.quit(app).
+end).
+ui.render(app).
+ui.simulate_click(app, cx(quit_btn), cy(quit_btn), 1).
+ui.run(app).
+assert(ran, "run() dispatches queued clicks").
+assert(ui.running(app) == false, "run() returns once the app quits").
+
+print("ui_interaction_test: all assertions passed").

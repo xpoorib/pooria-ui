@@ -438,7 +438,9 @@ void pui_draw_canvas(PuiApp *a, PuiWidget *w) {
       }
       case PUI_OP_IMAGE: {
         if (!o->text) break;
-        if (!o->tex) {
+        if (!o->tex && !o->load_failed) {
+          /* decode once; a missing/corrupt file is remembered so the frame
+           * loop does not retry the disk read on every render */
           int iw, ih, n;
           unsigned char *px = stbi_load(o->text, &iw, &ih, &n, 4);
           if (px) {
@@ -451,6 +453,7 @@ void pui_draw_canvas(PuiApp *a, PuiWidget *w) {
             }
             stbi_image_free(px);
           }
+          if (!o->tex) o->load_failed = 1;
         }
         if (o->tex) {
           SDL_Rect dst = {(int)(x0 + o->x), (int)(y0 + o->y),

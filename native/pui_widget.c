@@ -52,6 +52,8 @@ int pui_is_focusable(PuiWidget *w) {
 
 /* ================= lifecycle ================= */
 
+static void ops_free(PuiCanvasOp *ops, int n);
+
 static void state_free(PuiWidget *w) {
   if (!w->st) return;
   if (strcmp(w->kind, "list") == 0 || strcmp(w->kind, "table") == 0) {
@@ -72,11 +74,7 @@ static void state_free(PuiWidget *w) {
     pui_tree_clear((PuiTreeSt *)w->st);
   } else if (strcmp(w->kind, "canvas") == 0) {
     PuiCanvasSt *st = (PuiCanvasSt *)w->st;
-    for (int i = 0; i < st->n; i++) {
-      free(st->ops[i].text);
-      free(st->ops[i].pts);
-    }
-    free(st->ops);
+    ops_free(st->ops, st->n);
   } else if (strcmp(w->kind, "image") == 0) {
     PuiImageSt *st = (PuiImageSt *)w->st;
     if (st->tex) SDL_DestroyTexture(st->tex);
@@ -433,8 +431,14 @@ static int op_text(Map *m, const char *key, char **out) {
   return 1;
 }
 
+/* Releases every owned buffer of an op list, including GPU textures of
+ * IMAGE ops (the texture lives as long as the op that loaded it). */
 static void ops_free(PuiCanvasOp *ops, int n) {
-  for (int i = 0; i < n; i++) { free(ops[i].text); free(ops[i].pts); }
+  for (int i = 0; i < n; i++) {
+    free(ops[i].text);
+    free(ops[i].pts);
+    if (ops[i].tex) SDL_DestroyTexture(ops[i].tex);
+  }
   free(ops);
 }
 
@@ -517,8 +521,28 @@ int pui_canvas_set_ops(PuiWidget *w, List *list) {
     }
     n++;
   }
-  if (!ok) { ops_free(ops, n); return 0; }
+  /* ops beyond n (including a half-built op) are zeroed, so freeing the
+   * whole allocation releases exactly what was allocated */
+  if (!ok) { ops_free(ops, list->len ? list->len : 1); return 0; }
   PuiCanvasSt *st = (PuiCanvasSt *)w->st;
+  /* Rebuilding the op list is the normal way to animate a canvas. Keep the
+   * decoded texture of any image op whose path is unchanged instead of
+   * re-reading the file and creating a new texture every frame. */
+  for (int i = 0; i < n; i++) {
+    PuiCanvasOp *no = &ops[i];
+    if (no->op != PUI_OP_IMAGE || !no->text) continue;
+    for (int j = 0; j < st->n; j++) {
+      PuiCanvasOp *oo = &st->ops[j];
+      if (oo->op == PUI_OP_IMAGE && oo->tex && oo->text &&
+          strcmp(oo->text, no->text) == 0) {
+        no->tex = oo->tex;
+        no->tw = oo->tw;
+        no->th = oo->th;
+        oo->tex = NULL;
+        break;
+      }
+    }
+  }
   ops_free(st->ops, st->n);
   st->ops = ops;
   st->n = n;
@@ -1152,6 +1176,11 @@ static int set_prop_app(PuiApp *a, const char *key, Value v, VM *vm) {
   if (strcmp(key, "theme_colors") == 0) {
     if (!is_obj(v, OBJ_MAP)) return type_fault(vm, key, "Map");
     Map *m = (Map *)v.o;
+    /* replacing the override set frees the previous key strings */
+    for (int i = 0; i < a->nov; i++) {
+      free(a->ov_key[i]);
+      a->ov_key[i] = NULL;
+    }
     a->nov = 0;
     for (int i = 0; i < m->cap; i++) {
       if (m->state[i] != 1) continue;

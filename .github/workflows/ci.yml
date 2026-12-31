@@ -37,6 +37,9 @@ jobs:
             SDL_VIDEODRIVER=dummy POORIA_UI_SMOKE_FRAMES=8 \
               ./bin/por-pui run "demos/$d.pooria"
           done
+          echo "== examples/components =="
+          SDL_VIDEODRIVER=dummy POORIA_UI_SMOKE_FRAMES=8 \
+            ./bin/por-pui run examples/components.pooria
 
       - name: Validate registry documents
         run: |

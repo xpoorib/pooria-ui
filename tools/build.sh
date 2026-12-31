@@ -22,7 +22,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PATH="$HOME/.local/bin:$PATH"
 
-LANGUAGE_REF="${POORIA_LANGUAGE_REF:-b52ee819d0db11346a1edef8ec707cb721896152}"
+LANGUAGE_REF="${POORIA_LANGUAGE_REF:-c346c1c121d65733a61b16bea3baedefc8c06f7f}"
 LANGUAGE_REPO="${POORIA_LANGUAGE_REPO:-https://github.com/xpoorib/pooria-language.git}"
 BUILD_DIR="$ROOT/.build/pooria-language"
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
