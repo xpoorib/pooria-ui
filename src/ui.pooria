@@ -1,11 +1,19 @@
 # src/ui.pooria — POORIA UI, the official GUI framework for POORIA.
 #
 # Layers:
-#   1. native declarations — resolved by the patched runtime (por-pui)
-#   2. thin typed wrappers — the `ui.*` public surface
-#   3. events              — `ui.on(widget, type, fn)` + `ui.run(app)`
-#   4. declarative UI      — `ui.view(parent, spec)` builds trees from maps
-#   5. reactive state      — `ui.store()` / `ui.store_set` / `ui.bind`
+#   1. native declarations  — resolved by the patched runtime (por-pui)
+#   2. thin typed wrappers  — the `ui.*` public surface
+#   3. events               — `ui.on` (exact target), `ui.listen` (subtree,
+#                             bubbling), `ui.stop`, `ui.dispatch`, `ui.run`
+#   4. declarative UI       — `ui.view(parent, spec)` builds trees from maps;
+#                             a failing spec leaves no half-built subtree
+#   5. reactive state       — `ui.store()`, `ui.store_set/update`,
+#                             `ui.bind` (store → widget), `ui.two_way`
+#   6. lifecycle            — `ui.mount` / `ui.scope_*` / `ui.unmount`:
+#                             a scope owns the widgets, handlers and store
+#                             subscriptions it creates and releases them
+#                             together
+#   7. reusable controls    — `ui.labeled_input`, `ui.confirm`, `ui.find`
 #
 # Event types delivered to handlers (the argument is an event Map):
 #   close resize click dblclick input change toggle select expand sort
@@ -52,6 +60,12 @@ native ui_anim_running(app as Int) as Int.
 native ui_canvas(w as Int, ops as List[Any]) as Void.
 native ui_screenshot(app as Int, path as Text) as Void.
 native ui_access_tree(app as Int) as List[Any].
+native ui_alive(w as Int) as Bool.
+native ui_parent(w as Int) as Int.
+native ui_move(app as Int, x as Int, y as Int) as Void.
+native ui_click(app as Int, x as Int, y as Int, button as Int) as Void.
+native ui_key(app as Int, name as Text, mods as Int) as Void.
+native ui_text(app as Int, text as Text) as Void.
 
 # ------------------------------------------------------------ 2. wrappers
 
@@ -59,8 +73,14 @@ function version() as Text
   return ui_version().
 end
 
+# Creates the window. The most recent app is the target of app-level events
+# (`close`, `resize`, `drop`), which carry no widget id.
+let current_app as Int be 0.
+
 function app(title as Text, width as Int, height as Int) as Int
-  return ui_app(title, width, height).
+  let a as Int be ui_app(title, width, height).
+  set current_app to a.
+  return a.
 end
 
 function quit(app as Int) as Void
@@ -83,16 +103,31 @@ function root(app as Int) as Int
   return ui_root(app).
 end
 
+# True while the widget (or app) handle still refers to a live object.
+function alive(w as Int) as Bool
+  return ui_alive(w).
+end
+
+# The parent widget id; 0 for the root.
+function parent_of(w as Int) as Int
+  return ui_parent(w).
+end
+
 function add(parent as Int, kind as Text, opts as Map[Any, Any]) as Int
   return ui_add(parent, kind, opts).
 end
 
+# Destroys the widget and its whole subtree, and forgets every event
+# handler and listener registered on those widgets.
 function remove(w as Int) as Void
   ui_remove(w).
+  prune().
 end
 
+# Destroys all children of `w` (with their handlers).
 function clear(w as Int) as Void
   ui_clear(w).
+  prune().
 end
 
 function set_prop(target as Int, key as Text, value as Any) as Void
@@ -128,6 +163,11 @@ function message(app as Int, title as Text, msg as Text, buttons as List[Any]) a
   return ui_message(app, title, msg, buttons).
 end
 
+# Modal yes/no style question; true when the first button ("OK") is chosen.
+function confirm(app as Int, title as Text, msg as Text) as Bool
+  return message(app, title, msg, ["OK", "Cancel"]) == 0.
+end
+
 # mode: "open" | "save" | "dir"; returns the chosen path, "" on cancel.
 function file_dialog(app as Int, mode as Text, title as Text, dir as Text, filters as List[Any]) as Text
   return ui_file_dialog(app, mode, title, dir, filters).
@@ -154,38 +194,211 @@ function access_tree(app as Int) as List[Any]
   return ui_access_tree(app).
 end
 
+# ---- synthetic input (tests, automation) --------------------------------
+# These feed events through the same path as real input: hit-testing,
+# focus, press/release, accelerators and text editing all behave as they
+# would for a user. Coordinates are window points; call ui.render first so
+# layout (and therefore hit areas) is current.
+
+# Pointer moves to (x, y) (hover, drag).
+function simulate_move(app as Int, x as Int, y as Int) as Void
+  ui_move(app, x, y).
+end
+
+# Left click (button 1) by default; 2 = middle, 3 = right.
+function simulate_click(app as Int, x as Int, y as Int, button as Int) as Void
+  ui_click(app, x, y, button).
+end
+
+# Presses and releases a key by SDL name ("Tab", "Return", "Escape", "Left",
+# "A", …). mods: 1 Shift, 2 Ctrl, 4 Alt, 8 Meta.
+function simulate_key(app as Int, name as Text, mods as Int) as Void
+  ui_key(app, name, mods).
+end
+
+# Types text as if committed by the keyboard (at most ~31 bytes per call).
+function simulate_text(app as Int, text as Text) as Void
+  ui_text(app, text).
+end
+
+# Depth-first search of the accessibility tree: the id of the first node
+# whose role is `role` and (when non-empty) whose name is `name`; 0 if none.
+function find(app as Int, role as Text, name as Text) as Int
+  return find_in(ui_access_tree(app), role, name).
+end
+
+function find_in(nodes as List[Any], role as Text, name as Text) as Int
+  for n in nodes do
+    let m as Map[Any, Any] be Conversion.expect_map(n).
+    let r as Text be Conversion.expect_text(m["role"]).
+    let nm as Text be Conversion.expect_text(m["name"]).
+    if r == role and (name == "" or nm == name) then
+      return Conversion.expect_int(m["id"]).
+    end
+    if Collections.has(m, "children") then
+      let found as Int be find_in(Conversion.expect_list(m["children"]), role, name).
+      if found > 0 then
+        return found.
+      end
+    end
+  end
+  return 0.
+end
+
 # ------------------------------------------------------------- 3. events
 
-# widget id → (event type → handler). Handlers receive the event Map.
-let handlers as Map[Int, Map[Text, Func]] be {}.
+# Every type a handler may be registered for. Unknown names fail loudly so
+# a typo cannot silently never fire.
+let EVENT_TYPES as List[Text] be [
+  "close", "resize", "click", "dblclick", "input", "change", "toggle",
+  "select", "expand", "sort", "menu", "key", "text", "wheel", "focus",
+  "anim", "drop", "move"
+].
 
-# Register `fn` for event `ty` on widget `w`.
-# ty is one of: click dblclick input change toggle select expand sort menu
-# key text wheel focus anim drop move (plus close/resize on widget 0).
-function on(w as Int, ty as Text, fn as Func) as Void
+# Two registries, both keyed widget id → (event type → handler):
+#   handlers  — `ui.on`: runs only for events whose target is that widget
+#   listeners — `ui.listen`: runs for events on that widget AND its
+#               descendants (bubbling from the target upward)
+let handlers as Map[Int, Map[Text, Func]] be {}.
+let listeners as Map[Int, Map[Text, Func]] be {}.
+
+function check_event(ty as Text) as Void
+  if not Collections.contains(EVENT_TYPES, ty) then
+    raise "ui: unknown event type '" + ty + "'".
+  end
+end
+
+function put_slot(table as Map[Int, Map[Text, Func]], w as Int, ty as Text, fn as Func) as Void
   let slot as Map[Text, Func] be {}.
-  if Collections.has(handlers, w) then
-    set slot to handlers[w].
+  if Collections.has(table, w) then
+    set slot to table[w].
   end
   set slot[ty] to fn.
-  set handlers[w] to slot.
+  set table[w] to slot.
 end
 
-# Drop every registered handler (useful between test cases).
-function off_all() as Void
-  set handlers to {}.
+function drop_slot(table as Map[Int, Map[Text, Func]], w as Int, ty as Text) as Void
+  if Collections.has(table, w) then
+    let slot as Map[Text, Func] be table[w].
+    if Collections.has(slot, ty) then
+      Collections.remove(slot, ty).
+    end
+    if len(slot) == 0 then
+      Collections.remove(table, w).
+    end
+  end
 end
 
-function dispatch(ev as Any) as Void
-  let m as Map[Any, Any] be Conversion.expect_map(ev).
-  let ty as Text be Conversion.expect_text(m["type"]).
-  let wid as Int be Conversion.expect_int(m["widget"]).
-  if Collections.has(handlers, wid) then
-    let slot as Map[Text, Func] be handlers[wid].
+function call_slot(table as Map[Int, Map[Text, Func]], w as Int, ty as Text, m as Map[Any, Any]) as Void
+  if Collections.has(table, w) then
+    let slot as Map[Text, Func] be table[w].
     if Collections.has(slot, ty) then
       let fn as Func be slot[ty].
       fn(m).
     end
+  end
+end
+
+# Register `fn` for event `ty` on widget `w` (replaces an earlier handler
+# for the same widget and type). Fires only for events targeted at `w`.
+function on(w as Int, ty as Text, fn as Func) as Void
+  check_event(ty).
+  put_slot(handlers, w, ty, fn).
+end
+
+# Register `fn` for event `ty` on widget `w` and every descendant. Events
+# bubble from their target toward the root, then to the app. A handler that
+# calls `ui.stop(ev)` ends the propagation.
+function listen(w as Int, ty as Text, fn as Func) as Void
+  check_event(ty).
+  put_slot(listeners, w, ty, fn).
+end
+
+# Removes the `ty` handler registered with `on` for widget `w`.
+function off(w as Int, ty as Text) as Void
+  drop_slot(handlers, w, ty).
+end
+
+# Ends propagation of the current event (call from a handler).
+function stop(ev as Map[Any, Any]) as Void
+  set ev["stopped"] to true.
+end
+
+function is_stopped(m as Map[Any, Any]) as Bool
+  if Collections.has(m, "stopped") then
+    return Conversion.expect_bool(m["stopped"]).
+  end
+  return false.
+end
+
+# Drop every registered handler and listener (useful between test cases).
+function off_all() as Void
+  set handlers to {}.
+  set listeners to {}.
+end
+
+# Number of live registrations (handler + listener slots, per type).
+function registrations() as Int
+  let n as Int be 0.
+  for w in Collections.keys(handlers) do
+    set n to n + len(handlers[w]).
+  end
+  for w in Collections.keys(listeners) do
+    set n to n + len(listeners[w]).
+  end
+  return n.
+end
+
+# Forget registrations whose widget no longer exists.
+function prune_table(table as Map[Int, Map[Text, Func]]) as Void
+  for k in Collections.keys(table) do
+    let id as Int be Conversion.expect_int(k).
+    if not ui_alive(id) then
+      Collections.remove(table, id).
+    end
+  end
+end
+
+function prune() as Void
+  prune_table(handlers).
+  prune_table(listeners).
+end
+
+# Route one event map. Order for a target widget T:
+#   1. the `ui.on` handler of T (only if T is alive)
+#   2. `ui.listen` handlers of T, then of each ancestor up to the root
+#   3. `ui.listen` handlers of the app
+# Step 2 and 3 stop as soon as a handler calls `ui.stop(ev)`.
+# App-level events (widget 0: close, resize, drop) target the app.
+function dispatch(ev as Any) as Void
+  let m as Map[Any, Any] be Conversion.expect_map(ev).
+  let ty as Text be Conversion.expect_text(m["type"]).
+  let wid as Int be Conversion.expect_int(m["widget"]).
+  let target as Int be wid.
+  if wid == 0 then
+    set target to current_app.
+  end
+  if target == 0 then
+    return.
+  end
+  if ui_alive(target) then
+    call_slot(handlers, target, ty, m).
+  end
+
+  # the ancestor chain is captured first: handlers may remove widgets
+  let chain as List[Int] be [].
+  let cur as Int be target.
+  while cur > 0 and cur != current_app and ui_alive(cur) do
+    Collections.push(chain, cur).
+    set cur to ui_parent(cur).
+  end
+  for id in chain do
+    if not is_stopped(m) then
+      call_slot(listeners, id, ty, m).
+    end
+  end
+  if current_app > 0 and not is_stopped(m) then
+    call_slot(listeners, current_app, ty, m).
   end
 end
 
@@ -205,36 +418,58 @@ end
 # Build a widget subtree from a spec map:
 #   {"kind": "vbox", "props": {...}, "children": [spec, ...]}
 # `props` keys are the ui.set_prop keys (text, value, checked, ...).
-# Returns the new widget id.
-function view(parent as Int, spec as Map[Any, Any]) as Int
+# Returns the new widget id. If any part of the spec is invalid, the part
+# that was already created is removed again before the error propagates,
+# so a failed build leaves the tree unchanged.
+function build(parent as Int, spec as Map[Any, Any], tracked as List[Int]) as Int
   let kind as Text be Conversion.expect_text(spec["kind"]).
   let opts as Map[Any, Any] be {}.
   if Collections.has(spec, "props") then
     set opts to Conversion.expect_map(spec["props"]).
   end
   let w as Int be ui_add(parent, kind, opts).
-  if Collections.has(spec, "children") then
-    let kids as List[Any] be Conversion.expect_list(spec["children"]).
-    for k in kids do
-      let child as Map[Any, Any] be Conversion.expect_map(k).
-      view(w, child).
+  Collections.push(tracked, w).
+  attempt
+    if Collections.has(spec, "children") then
+      let kids as List[Any] be Conversion.expect_list(spec["children"]).
+      for k in kids do
+        build(w, Conversion.expect_map(k), tracked).
+      end
     end
+  rescue e as Error
+    remove(w).
+    raise e.
   end
   return w.
 end
 
-# ------------------------------------------------------- 5. reactive state
+function view(parent as Int, spec as Map[Any, Any]) as Int
+  let tracked as List[Int] be [].
+  return build(parent, spec, tracked).
+end
 
-# A tiny observable store. `data` holds the values; every store_set
-# notifies all subscribers synchronously.
-type Store { data as Map[Text, Any], version as Int, subs as List[Func] }
+# -------------------------------------------------------- 5. reactive state
+
+# A small observable store. `data` holds the values; every store_set
+# notifies all subscribers synchronously. Subscriptions are identified by
+# the id `subscribe` returns, so they can be removed again.
+type Store { data as Map[Text, Any], version as Int, subs as Map[Int, Func], next_id as Int }
 
 function store() as Store
-  return Store { data: {}, version: 0, subs: [] }.
+  return Store { data: {}, version: 0, subs: {}, next_id: 1 }.
 end
 
 function store_set(s as Store, key as Text, value as Any) as Void
   set s.data[key] to value.
+  set s.version to s.version + 1.
+  notify(s).
+end
+
+# Sets several keys and notifies subscribers once.
+function store_update(s as Store, changes as Map[Text, Any]) as Void
+  for k in changes do
+    set s.data[k] to changes[k].
+  end
   set s.version to s.version + 1.
   notify(s).
 end
@@ -247,25 +482,220 @@ function store_get(s as Store, key as Text) as Any
   return s.data[key].
 end
 
-function subscribe(s as Store, fn as Func) as Void
-  Collections.push(s.subs, fn).
+# Registers `fn`; returns the subscription id for `unsubscribe`.
+function subscribe(s as Store, fn as Func) as Int
+  let id as Int be s.next_id.
+  set s.subs[id] to fn.
+  set s.next_id to id + 1.
+  return id.
+end
+
+function unsubscribe(s as Store, id as Int) as Void
+  if Collections.has(s.subs, id) then
+    Collections.remove(s.subs, id).
+  end
 end
 
 function notify(s as Store) as Void
-  for f in s.subs do
-    f(s).
+  # iterate a snapshot: a subscriber may subscribe/unsubscribe while we run
+  for id in Collections.keys(s.subs) do
+    if Collections.has(s.subs, id) then
+      let f as Func be s.subs[id].
+      f(s).
+    end
+  end
+end
+
+# Sets widget property `prop` only when it differs, so that bindings do not
+# reset widget state (caret position, scroll) on echoed values.
+function apply_prop(w as Int, prop as Text, v as Any) as Void
+  let cur as Any be ui_get(w, prop).
+  if not Collections.eq(cur, v) then
+    ui_set(w, prop, v).
   end
 end
 
 # Keep `prop` of widget `w` in sync with `s[key]` (initial value applied
-# immediately; later store_set calls update the widget automatically).
-function bind(w as Int, s as Store, key as Text, prop as Text) as Void
-  subscribe(s, function(st as Store) as Void
+# immediately; later store changes update the widget). When the widget is
+# removed the binding removes itself. Returns the subscription id.
+function bind(w as Int, s as Store, key as Text, prop as Text) as Int
+  let sid as Int be 0.
+  set sid to subscribe(s, function(st as Store) as Void
+    if not ui_alive(w) then
+      unsubscribe(s, sid).
+      return.
+    end
     if Collections.has(st.data, key) then
-      ui_set(w, prop, st.data[key]).
+      apply_prop(w, prop, st.data[key]).
     end
   end).
   if Collections.has(s.data, key) then
-    ui_set(w, prop, s.data[key]).
+    apply_prop(w, prop, s.data[key]).
   end
+  return sid.
+end
+
+# The event, payload key and widget property that carry a widget's value,
+# or an empty map when the kind has no bindable value.
+function binding_for(kind as Text) as Map[Text, Text]
+  let b as Map[Text, Text] be {}.
+  if kind == "input" then
+    set b["event"] to "input".
+    set b["payload"] to "text".
+    set b["prop"] to "text".
+  else if kind == "slider" then
+    set b["event"] to "input".
+    set b["payload"] to "value".
+    set b["prop"] to "value".
+  else if kind == "checkbox" or kind == "radio" then
+    set b["event"] to "toggle".
+    set b["payload"] to "checked".
+    set b["prop"] to "checked".
+  else if kind == "list" or kind == "dropdown" or kind == "tabs" then
+    set b["event"] to "select".
+    set b["payload"] to "index".
+    set b["prop"] to "selected".
+  end
+  return b.
+end
+
+# Two-way binding: the widget's value follows the store, and user edits
+# write back into the store. Works for input, slider, checkbox, radio,
+# list, dropdown and tabs. Returns the store subscription id.
+function two_way(w as Int, s as Store, key as Text) as Int
+  let kind as Text be Conversion.expect_text(ui_get(w, "kind")).
+  let b as Map[Text, Text] be binding_for(kind).
+  if len(b) == 0 then
+    raise "ui.two_way: a " + kind + " has no bindable value".
+  end
+  let payload as Text be b["payload"].
+  put_slot(handlers, w, b["event"], function(ev as Map[Any, Any]) as Void
+    if Collections.has(ev, payload) then
+      store_set(s, key, ev[payload]).
+    end
+  end).
+  return bind(w, s, key, b["prop"]).
+end
+
+# `labeled_input` whose widgets and store subscription belong to the scope.
+function scope_labeled_input(sc as Scope, parent as Int, caption as Text, s as Store, key as Text) as Int
+  check_open(sc).
+  let col as Int be scope_view(sc, parent, {"kind": "vbox", "props": {"gap": 4.0}, "children": [
+    {"kind": "label", "props": {"text": caption}}
+  ]}).
+  let field as Int be scope_view(sc, col, {"kind": "input", "props": {"placeholder": caption}}).
+  scope_two_way(sc, field, s, key).
+  return field.
+end
+
+# ------------------------------------------------------ 6. lifecycle
+
+# A subscription owned by a scope, and a handler owned by a scope.
+type Sub { store as Store, id as Int }
+type Hook { w as Int, ty as Text }
+
+# A scope owns the widgets, handlers and store subscriptions created
+# through it. `unmount` releases all of them at once.
+type Scope { root as Int, widgets as List[Int], subs as List[Sub], hooks as List[Hook], open as Bool }
+
+function scope_new() as Scope
+  return Scope { root: 0, widgets: [], subs: [], hooks: [], open: true }.
+end
+
+function check_open(sc as Scope) as Void
+  if not sc.open then
+    raise "ui: scope already unmounted".
+  end
+end
+
+# Creates a component. `builder` receives the scope, builds its widgets with
+# `scope_view`, and returns the root widget id. If building fails, everything
+# created so far is released and the error propagates.
+function mount(builder as Func) as Scope
+  let sc as Scope be scope_new().
+  attempt
+    let r as Int be Conversion.expect_int(builder(sc)).
+    set sc.root to r.
+  rescue e as Error
+    unmount(sc).
+    raise e.
+  end
+  return sc.
+end
+
+# Like `view`, but the created widgets belong to the scope.
+function scope_view(sc as Scope, parent as Int, spec as Map[Any, Any]) as Int
+  check_open(sc).
+  let w as Int be build(parent, spec, sc.widgets).
+  if sc.root == 0 then
+    set sc.root to w.
+  end
+  return w.
+end
+
+# `ui.on` whose registration is released with the scope.
+function scope_on(sc as Scope, w as Int, ty as Text, fn as Func) as Void
+  check_open(sc).
+  on(w, ty, fn).
+  Collections.push(sc.hooks, Hook { w: w, ty: ty }).
+end
+
+# `ui.bind` whose subscription is released with the scope.
+function scope_bind(sc as Scope, w as Int, s as Store, key as Text, prop as Text) as Void
+  check_open(sc).
+  let sid as Int be bind(w, s, key, prop).
+  Collections.push(sc.subs, Sub { store: s, id: sid }).
+end
+
+# `ui.two_way` whose handler and subscription are released with the scope.
+function scope_two_way(sc as Scope, w as Int, s as Store, key as Text) as Void
+  check_open(sc).
+  let kind as Text be Conversion.expect_text(ui_get(w, "kind")).
+  let b as Map[Text, Text] be binding_for(kind).
+  let sid as Int be two_way(w, s, key).
+  Collections.push(sc.subs, Sub { store: s, id: sid }).
+  if len(b) > 0 then
+    Collections.push(sc.hooks, Hook { w: w, ty: b["event"] }).
+  end
+end
+
+# Releases everything the scope owns: subscriptions, handlers, then the
+# widgets (children before their parents). Safe to call more than once.
+function unmount(sc as Scope) as Void
+  if not sc.open then
+    return.
+  end
+  set sc.open to false.
+  for s in sc.subs do
+    unsubscribe(s.store, s.id).
+  end
+  for h in sc.hooks do
+    off(h.w, h.ty).
+  end
+  let i as Int be len(sc.widgets) - 1.
+  while i >= 0 do
+    let w as Int be sc.widgets[i].
+    if ui_alive(w) then
+      ui_remove(w).
+    end
+    set i to i - 1.
+  end
+  set sc.widgets to [].
+  set sc.subs to [].
+  set sc.hooks to [].
+  set sc.root to 0.
+  prune().
+end
+
+# ------------------------------------------------- 7. reusable controls
+
+# A caption label above a text input that is two-way bound to `store[key]`.
+# Returns the input's widget id.
+function labeled_input(parent as Int, caption as Text, s as Store, key as Text) as Int
+  let col as Int be view(parent, {"kind": "vbox", "props": {"gap": 4.0}, "children": [
+    {"kind": "label", "props": {"text": caption}}
+  ]}).
+  let field as Int be view(col, {"kind": "input", "props": {"placeholder": caption}}).
+  two_way(field, s, key).
+  return field.
 end

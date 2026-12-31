@@ -1,0 +1,280 @@
+# tests/ui_lifecycle_test.pooria — component lifecycle, state and events.
+#
+# Covers: handler cleanup on removal, event-type validation, atomic
+# declarative builds, subtree event propagation (listen / stop), store
+# subscriptions, binding release, two-way binding and scoped components.
+# Runs headless under SDL_VIDEODRIVER=dummy.
+
+use "../src/ui".
+use Conversion.
+use Collections.
+
+let app be ui.app("UI lifecycle test", 480, 360).
+let top be ui.root(app).
+
+# ---- handler registrations are released with their widgets -------------
+let base be ui.registrations().
+
+let row as Int be ui.view(top, {"kind": "hbox", "children": [
+  {"kind": "button", "props": {"text": "Lifecycle A"}}
+]}).
+let btn_a as Int be ui.find(app, "button", "Lifecycle A").
+assert(btn_a > 0, "button found through the accessibility tree").
+
+ui.on(btn_a, "click", function(ev as Map[Any, Any]) as Void
+end).
+assert(ui.registrations() == base + 1, "on() registers one handler").
+
+ui.remove(row).
+assert(ui.alive(btn_a) == false, "removed widget is no longer alive").
+assert(ui.registrations() == base, "remove() drops the widget's handlers").
+
+# clear() releases handlers of every child it removes
+let box as Int be ui.view(top, {"kind": "vbox", "children": [
+  {"kind": "button", "props": {"text": "C1"}},
+  {"kind": "button", "props": {"text": "C2"}}
+]}).
+let c1 as Int be ui.find(app, "button", "C1").
+let c2 as Int be ui.find(app, "button", "C2").
+ui.on(c1, "click", function(ev as Map[Any, Any]) as Void
+end).
+ui.on(c2, "click", function(ev as Map[Any, Any]) as Void
+end).
+ui.clear(box).
+assert(ui.registrations() == base, "clear() releases children's handlers").
+assert(ui.alive(box), "clear() keeps the container itself").
+ui.remove(box).
+
+# stale handles are rejected, never aliased onto a newer widget
+let stale_rejected be false.
+attempt
+  ui.get_prop(btn_a, "text").
+rescue e as Error
+  set stale_rejected to true.
+end
+assert(stale_rejected, "a removed widget's handle is rejected").
+
+# repeated build/remove cycles leave no registrations or widgets behind
+for i from 0 to 200 do
+  let cyc as Int be ui.view(top, {"kind": "vbox", "children": [
+    {"kind": "button", "props": {"text": "cycle"}},
+    {"kind": "button", "props": {"text": "cycle2"}}
+  ]}).
+  let cyc_btn as Int be ui.find(app, "button", "cycle").
+  ui.on(cyc_btn, "click", function(ev as Map[Any, Any]) as Void
+  end).
+  ui.remove(cyc).
+end
+assert(ui.registrations() == base, "200 build/remove cycles leave no registrations").
+assert(ui.find(app, "button", "cycle") == 0, "removed cycle widgets are gone from the tree").
+
+# ---- unknown event names fail loudly -----------------------------------
+let rejected be false.
+attempt
+  ui.on(top, "clikc", function(ev as Map[Any, Any]) as Void
+  end).
+rescue e as Error
+  set rejected to true.
+end
+assert(rejected, "misspelled event type is rejected").
+
+# ---- declarative builds are atomic -------------------------------------
+let failed be false.
+attempt
+  ui.view(top, {"kind": "vbox", "children": [
+    {"kind": "label", "props": {"text": "half-built"}},
+    {"kind": "no_such_widget"}
+  ]}).
+rescue e as Error
+  set failed to true.
+end
+assert(failed, "unknown widget kind raises").
+assert(ui.find(app, "label", "half-built") == 0, "failed view leaves no partial subtree").
+
+# ---- event propagation: on() is exact, listen() bubbles -----------------
+let outer be ui.view(top, {"kind": "vbox"}).
+let inner be ui.view(outer, {"kind": "hbox"}).
+let deep be ui.view(inner, {"kind": "button", "props": {"text": "Deep"}}).
+
+let exact_hits be 0.
+let outer_hits be 0.
+let app_hits be 0.
+ui.on(outer, "click", function(ev as Map[Any, Any]) as Void
+  set exact_hits to exact_hits + 1.
+end).
+ui.listen(outer, "click", function(ev as Map[Any, Any]) as Void
+  set outer_hits to outer_hits + 1.
+end).
+ui.listen(app, "click", function(ev as Map[Any, Any]) as Void
+  set app_hits to app_hits + 1.
+end).
+
+# dispatch an event that targets `deep` directly
+ui.dispatch({"type": "click", "widget": deep}).
+assert(exact_hits == 0, "on() on an ancestor does not fire for a descendant").
+assert(outer_hits == 1, "listen() on an ancestor receives descendant events").
+assert(app_hits == 1, "app-level listener receives every event").
+
+ui.on(deep, "click", function(ev as Map[Any, Any]) as Void
+  ui.stop(ev).
+end).
+ui.dispatch({"type": "click", "widget": deep}).
+assert(outer_hits == 1, "stop() ends bubbling to ancestors").
+assert(app_hits == 1, "stop() ends bubbling to the app").
+
+# app-level events (widget 0) reach the app's handlers
+let closes be 0.
+ui.listen(app, "close", function(ev as Map[Any, Any]) as Void
+  set closes to closes + 1.
+end).
+ui.dispatch({"type": "close", "widget": 0}).
+assert(closes == 1, "close event goes to app listeners").
+
+# a stale target is not dispatched to a removed widget's handler
+let stale_hits be 0.
+let temp as Int be ui.view(top, {"kind": "label", "props": {"text": "temp"}}).
+ui.on(temp, "click", function(ev as Map[Any, Any]) as Void
+  set stale_hits to stale_hits + 1.
+end).
+ui.remove(temp).
+ui.dispatch({"type": "click", "widget": temp}).
+assert(stale_hits == 0, "events for removed widgets are not delivered").
+
+ui.off_all().
+ui.dispatch({"type": "click", "widget": deep}).
+assert(outer_hits == 1, "off_all() removes listeners too").
+
+# ---- store: subscriptions, batching, unsubscribe -------------------------
+let st be ui.store().
+let calls be 0.
+let sid be ui.subscribe(st, function(s as Store) as Void
+  set calls to calls + 1.
+end).
+ui.store_update(st, {"a": 1, "b": 2}).
+assert(calls == 1, "store_update notifies subscribers once").
+assert(Conversion.expect_int(ui.store_get(st, "b")) == 2, "store_update writes every key").
+
+ui.unsubscribe(st, sid).
+ui.store_set(st, "a", 3).
+assert(calls == 1, "unsubscribe stops notifications").
+assert(len(st.subs) == 0, "unsubscribe removes the subscription").
+
+# a subscriber can unsubscribe itself while notifications are running
+let once be 0.
+let once_id be 0.
+set once_id to ui.subscribe(st, function(s as Store) as Void
+  set once to once + 1.
+  ui.unsubscribe(s, once_id).
+end).
+ui.store_set(st, "a", 4).
+ui.store_set(st, "a", 5).
+assert(once == 1, "self-unsubscribe during notify is safe").
+
+# ---- bind: follows the store and releases itself with the widget ---------
+let lbl as Int be ui.view(top, {"kind": "label", "props": {"text": "start"}}).
+ui.bind(lbl, st, "title", "text").
+ui.store_set(st, "title", "bound").
+assert(Conversion.expect_text(ui.get_prop(lbl, "text")) == "bound", "bind follows the store").
+
+ui.remove(lbl).
+ui.store_set(st, "title", "after removal").
+assert(len(st.subs) == 0, "binding to a removed widget releases its subscription").
+
+# ---- two-way binding -------------------------------------------------------
+let form be ui.store().
+ui.store_set(form, "name", "start").
+let field as Int be ui.labeled_input(top, "Name", form, "name").
+assert(Conversion.expect_text(ui.get_prop(field, "text")) == "start", "labeled_input shows the stored value").
+ui.store_set(form, "name", "from store").
+assert(Conversion.expect_text(ui.get_prop(field, "text")) == "from store", "store change updates the input").
+
+ui.dispatch({"type": "input", "widget": field, "text": "from user"}).
+assert(Conversion.expect_text(ui.store_get(form, "name")) == "from user", "user edit writes back to the store").
+
+let flag as Int be ui.view(top, {"kind": "checkbox", "props": {"text": "flag"}}).
+ui.two_way(flag, form, "flag").
+ui.dispatch({"type": "toggle", "widget": flag, "checked": true}).
+assert(Conversion.expect_bool(ui.store_get(form, "flag")) == true, "checkbox toggle writes the store").
+ui.store_set(form, "flag", false).
+assert(Conversion.expect_bool(ui.get_prop(flag, "checked")) == false, "store change updates the checkbox").
+
+let unsupported be false.
+attempt
+  ui.two_way(outer, form, "x").
+rescue e as Error
+  set unsupported to true.
+end
+assert(unsupported, "two_way rejects kinds without a value").
+
+# ---- scoped components: mount / unmount ---------------------------------
+let before be ui.registrations().
+let subs_before be len(form.subs).
+
+let comp be ui.mount(function(sc as Scope) as Int
+  let col as Int be ui.scope_view(sc, top, {"kind": "vbox"}).
+  let b as Int be ui.scope_view(sc, col, {"kind": "button", "props": {"text": "Scoped"}}).
+  let hits be 0.
+  ui.scope_on(sc, b, "click", function(ev as Map[Any, Any]) as Void
+    set hits to hits + 1.
+  end).
+  let ti as Int be ui.scope_view(sc, col, {"kind": "input"}).
+  ui.scope_two_way(sc, ti, form, "scoped").
+  return col.
+end).
+assert(ui.alive(comp.root), "mounted component is alive").
+assert(ui.registrations() > before, "mounted component registered handlers").
+assert(len(form.subs) == subs_before + 1, "mounted component subscribed to the store").
+
+ui.unmount(comp).
+assert(ui.alive(comp.root) == false, "unmount removes the component's widgets").
+assert(ui.registrations() == before, "unmount releases the component's handlers").
+assert(len(form.subs) == subs_before, "unmount releases the component's subscriptions").
+assert(comp.open == false, "unmounted scope is closed").
+
+ui.unmount(comp).
+assert(comp.open == false, "unmount is idempotent").
+
+let late_failed be false.
+attempt
+  ui.scope_view(comp, top, {"kind": "label"}).
+rescue e as Error
+  set late_failed to true.
+end
+assert(late_failed, "a closed scope refuses new widgets").
+
+# a builder that fails midway leaves nothing behind
+let build_failed be false.
+attempt
+  ui.mount(function(sc as Scope) as Int
+    ui.scope_view(sc, top, {"kind": "label", "props": {"text": "half mounted"}}).
+    raise "builder failed".
+    return 0.
+  end).
+rescue e as Error
+  set build_failed to true.
+end
+assert(build_failed, "failing builder propagates its error").
+assert(ui.find(app, "label", "half mounted") == 0, "failed mount releases what it created").
+
+# ---- scoped controls release their store subscriptions ---------------------
+let lab_store be ui.store().
+ui.store_set(lab_store, "name", "x").
+let lab_subs_before be len(lab_store.subs).
+let lab_field be 0.
+let lab_scope be ui.mount(function(sc as Scope) as Int
+  let r as Int be ui.scope_view(sc, top, {"kind": "vbox", "children": []}).
+  set lab_field to ui.scope_labeled_input(sc, r, "Name", lab_store, "name").
+  return r.
+end).
+assert(len(lab_store.subs) == lab_subs_before + 1, "a scoped labeled input subscribes to its store key").
+ui.store_set(lab_store, "name", "Grace").
+assert(Conversion.expect_text(ui.get_prop(lab_field, "text")) == "Grace", "store writes reach the labeled input").
+ui.unmount(lab_scope).
+assert(len(lab_store.subs) == lab_subs_before, "unmount releases the labeled input's store subscription").
+assert(ui.alive(lab_field) == false, "unmount removes the labeled input's widgets").
+
+
+ui.quit(app).
+assert(ui.running(app) == false, "quit stops the loop").
+
+print("ui_lifecycle_test: all assertions passed").

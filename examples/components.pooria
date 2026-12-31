@@ -1,0 +1,59 @@
+# examples/components.pooria — a profile form built from the component layer.
+#
+# Run:   bin/por-pui run examples/components.pooria
+# Smoke: POORIA_UI_SMOKE_FRAMES=8 SDL_VIDEODRIVER=dummy bin/por-pui run examples/components.pooria
+#
+# Shows: mount() for a component with its own lifecycle, labeled_input()
+# and two_way() for store-backed controls, scope_bind() for a one-way
+# binding, scope_on() for a handler the component owns, and unmount()
+# releasing everything the component created.
+
+use "../src/ui".
+use Conversion.
+
+let app be ui.app("Profile", 360, 320).
+let top be ui.root(app).
+
+# Shared state. Controls write into it; the greeting reads from it.
+let st be ui.store().
+ui.store_update(st, {"name": "Ada", "role": "Engineer", "notify": true}).
+
+let greeting be ui.view(top, {"kind": "label", "props": {"text": ""}}).
+
+# The greeting is derived from the store, so it is recomputed on every change.
+let show_greeting be function(s as Store) as Void
+  let name as Text be Conversion.expect_text(ui.store_get(s, "name")).
+  let role as Text be Conversion.expect_text(ui.store_get(s, "role")).
+  ui.set_prop(greeting, "text", "Hello, " + name + " (" + role + ")").
+end.
+show_greeting(st).
+let refresh be ui.subscribe(st, show_greeting).
+
+# A component. It builds its own widgets, handlers and subscriptions, and
+# `unmount` releases all of them at once.
+let profile as Scope be ui.mount(function(sc as Scope) as Int
+  let root as Int be ui.scope_view(sc, top, {"kind": "vbox", "props": {"gap": 8.0, "padding": 12.0}, "children": [
+    {"kind": "label", "props": {"text": "Profile"}}
+  ]}).
+
+  ui.scope_labeled_input(sc, root, "Name", st, "name").
+  ui.scope_labeled_input(sc, root, "Role", st, "role").
+
+  let check be ui.scope_view(sc, root, {"kind": "checkbox", "props": {"text": "Email notifications"}}).
+  ui.scope_two_way(sc, check, st, "notify").
+
+  # A handler owned by the component: unmount removes it, the caller never has to.
+  let reset be ui.scope_view(sc, root, {"kind": "button", "props": {"text": "Reset"}}).
+  ui.scope_on(sc, reset, "click", function(ev as Map[Any, Any]) as Void
+    ui.store_update(st, {"name": "Ada", "role": "Engineer", "notify": true}).
+  end).
+
+  return root.
+end).
+
+ui.run(app).
+
+# Run after the window closes: removes the component's widgets, handlers and
+# subscriptions. The shared greeting subscription is owned by the caller.
+ui.unsubscribe(st, refresh).
+ui.unmount(profile).
